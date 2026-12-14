@@ -21,6 +21,7 @@ import SettingsPage from './Pages/SettingsPage';
 import NotificationsPage from './Pages/NotificationPage';
 import ProfilePage from './Pages/ProfilePage';
 import AdminPage from './Pages/AdminPage';
+import StockPage from './Pages/StockPage';
 
 const defaultTeamMembers = [
   {
@@ -142,6 +143,7 @@ function App() {
           <Route index element={<DashboardPage t={t} />} />
           <Route path="inbox" element={<InboxPage t={t} />} />
           <Route path="customers" element={<CustomersPage t={t} />} />
+          <Route path="stock" element={<StockPage t={t} />} />
           <Route path="ai-agent" element={<AiAgentPage t={t} />} />
           <Route path="automations" element={<AutomationsPage t={t} />} />
           <Route path="analytics" element={<AnalyticsPage t={t} />} />

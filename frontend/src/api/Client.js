@@ -133,6 +133,18 @@ export async function apiAuthPatch(path, body) {
   return handleResponse(res);
 }
 
+export async function apiAuthDelete(path) {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'DELETE',
+    headers: {
+      ...authHeader(),
+    },
+  });
+
+  return handleResponse(res);
+}
+
+
 export async function apiAuthUpload(
   path,
   file,

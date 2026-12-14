@@ -36,6 +36,7 @@ export const TopHeader = ({
   const getPageTitle = (page) => {
     const titles = {
       dashboard: "Dashboard Overview", inbox: "Unified Inbox", customers: "Customer CRM",
+      stock: "Stock Management",
       "ai-agent": "AI Agent Studio", automations: "Automations & Workflows",
       analytics: "Performance Analytics", channels: "Channels & Integrations",
       team: "Team Members", settings: "Platform Settings", billing: "Billing & Subscriptions",
@@ -50,6 +51,7 @@ export const TopHeader = ({
     { id: "dashboard", label: "Dashboard Overview", category: "Core" },
     { id: "inbox", label: "Unified Inbox", category: "Core" },
     { id: "customers", label: "Customer CRM", category: "Core" },
+    { id: "stock", label: "Stock Management", category: "Core" },
     { id: "ai-agent", label: "AI Agent Studio", category: "AI" },
     { id: "automations", label: "Automations", category: "AI" },
     { id: "analytics", label: "Analytics & Reports", category: "Intelligence" },

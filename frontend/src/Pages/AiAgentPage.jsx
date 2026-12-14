@@ -121,7 +121,8 @@ function AiAgentPage() {
           { id: 'tone', label: '2. Tone & Languages' },
           { id: 'rules', label: '3. Escalation Rules' },
           { id: 'hours', label: '4. Working Hours' },
-          { id: 'preview', label: '5. Live AI Simulator' },
+          { id: 'inventory', label: '5. Inventory & Pricing AI' },
+          { id: 'preview', label: '6. Live AI Simulator' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -415,6 +416,65 @@ function AiAgentPage() {
       )}
 
       {/* TAB 5: Simulator */}
+
+      {activeTab === 'inventory' && (
+        <div className="space-y-6 animate-in fade-in duration-300">
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-[#10231C]">Inventory & Smart Pricing (Agentic)</h3>
+                <p className="text-xs text-[#68756F] mt-1">Real data from stock API. Discounts are validated against merchant min/max price and max discount rules. Default mode is approval required.</p>
+              </div>
+              <button onClick={loadInventoryAI} className="px-4 py-2 rounded-xl border border-[#E2E4DF] text-sm font-semibold">Refresh</button>
+            </div>
+            {inventoryError && <div className="text-sm text-red-600">{inventoryError}</div>}
+            {inventoryLoading && <div className="text-sm text-[#68756F]">Loading...</div>}
+            {inventorySummary && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Products</div><div className="text-lg font-bold">{inventorySummary.total_products}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Total units</div><div className="text-lg font-bold">{inventorySummary.total_units}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Inventory value</div><div className="text-lg font-bold">{inventorySummary.inventory_value}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Low stock</div><div className="text-lg font-bold">{inventorySummary.low_stock_count}</div></div>
+              </div>
+            )}
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <h3 className="text-base font-bold text-[#10231C]">Discount recommendations</h3>
+            {recommendations.map((r) => (
+              <div key={r.stock_id} className="border border-[#E2E4DF] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#10231C]">{r.name} <span className="text-xs text-[#68756F]">(qty {r.quantity})</span></div>
+                  <div className="text-sm text-[#68756F]">Current {r.current_price} → Proposed {r.proposed_price} ({r.discount_percent}%)</div>
+                  <div className="text-xs text-[#68756F] mt-1">Min {r.min_selling_price ?? '-'} / Max {r.max_selling_price ?? '-'} / Buying {r.buying_price ?? '-'}</div>
+                  <div className="text-xs text-[#68756F] mt-1">{r.reason}</div>
+                  <div className="text-xs mt-1"><span className="font-semibold">Guard:</span> {r.validation}</div>
+                </div>
+                <button onClick={() => proposeDiscount(r)} className="px-3 py-2 rounded-lg bg-[#10231C] text-white text-sm font-semibold disabled:opacity-50" disabled={r.discount_percent === '0.00'}>Propose (approval)</button>
+              </div>
+            ))}
+            {recommendations.length === 0 && !inventoryLoading && <div className="text-sm text-[#68756F]">No stock items found. Add stock first.</div>}
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <h3 className="text-base font-bold text-[#10231C]">AI pricing actions (audit)</h3>
+            {actions.map((a) => (
+              <div key={a.id} className="border border-[#E2E4DF] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#10231C]">Action #{a.id} • stock {a.stock_id} • {a.status}</div>
+                  <div className="text-sm text-[#68756F]">{a.action_type} | {a.old_price ?? '-'} → {a.proposed_price ?? a.new_price ?? '-'} ({a.discount_percent ?? '0'}%)</div>
+                  <div className="text-xs text-[#68756F] mt-1">{a.reason}</div>
+                  {a.explanation && <div className="text-xs text-[#68756F] mt-1">{a.explanation}</div>}
+                </div>
+                <div className="flex gap-2">
+                  {a.status === 'pending' && <button onClick={() => approveAction(a.id)} className="px-3 py-2 rounded-lg bg-[#287A59] text-white text-sm">Approve</button>}
+                  {a.status === 'pending' && <button onClick={() => rejectAction(a.id)} className="px-3 py-2 rounded-lg border border-[#E2E4DF] text-sm">Reject</button>}
+                  {a.status === 'applied' && <button onClick={() => restoreAction(a.id)} className="px-3 py-2 rounded-lg border border-[#E2E4DF] text-sm">Restore</button>}
+                </div>
+              </div>
+            ))}
+            {actions.length === 0 && !inventoryLoading && <div className="text-sm text-[#68756F]">No AI pricing actions yet.</div>}
+          </div>
+        </div>
+      )}
       {activeTab === 'preview' && (
         <div className="bg-white rounded-2xl border border-[#E2E4DF] overflow-hidden flex flex-col md:flex-row h-[min(560px,calc(100dvh-10rem))] min-h-[420px]">
           <div className="w-full md:w-72 p-5 border-r border-[#E2E4DF] bg-[#F7F6F1] space-y-4">

@@ -4,7 +4,8 @@ import csv
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import joblib
@@ -30,6 +31,8 @@ from app.models import (
     lead,
     message,
     organization,
+    stock,
+    stock_action,
     training_data,
     user,
 )
@@ -50,9 +53,6 @@ try:
     LANGCHAIN_AVAILABLE = True
 except ImportError:
     LANGCHAIN_AVAILABLE = False
-
-from app.integrations.telegram.webhook import router as telegram_webhook_router
-from app.routes.telegram import router as telegram_ws_router
 from app.api.subscriptions import router as subscriptions_router
 from app.api.user_subscription import router as user_subscription_router
 from app.api.billing import router as billing_router
@@ -311,6 +311,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    # Return JSON so CORSMiddleware can attach CORS headers (uncaught exceptions would otherwise lose them).
+    return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+
+
 
 # ============================================================
 # CORS
@@ -355,8 +361,8 @@ app.add_middleware(
 # RATE LIMIT
 # ============================================================
 
-# Enable when ready
-# app.add_middleware(RateLimitMiddleware)
+if getattr(settings, "RATE_LIMIT_ENABLED", True):
+    app.add_middleware(RateLimitMiddleware)
 
 
 # ============================================================

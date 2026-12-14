@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Inbox, Users, Bot, Zap, BarChart3, ShieldCheck,
-  UserCheck, Settings, CreditCard, ChevronRight,
+  UserCheck, Settings, CreditCard, ChevronRight, Package,
 } from "lucide-react";
 import {
   FaWhatsapp,
@@ -32,6 +32,7 @@ export const Sidebar = ({
     { id: "dashboard", label: "Overview", icon: LayoutDashboard },
     { id: "inbox", label: "Inbox", icon: Inbox, badge: unreadInboxCount > 0 ? unreadInboxCount : undefined },
     { id: "customers", label: "Customers", icon: Users },
+    { id: "stock", label: "Stock", icon: Package },
     { id: "ai-agent", label: "AI Agent", icon: Bot, badge: "Active" },
     { id: "automations", label: "Automations", icon: Zap },
     { id: "analytics", label: "Analytics", icon: BarChart3 },
