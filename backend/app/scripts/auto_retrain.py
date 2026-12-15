@@ -36,7 +36,7 @@ async def run_async_retraining_job() -> Dict[str, Any]:
     async with AsyncSessionLocal() as db:
         query = (
             select(TrainingData)
-            .where(TrainingData.verified.is_(True))
+            .where(TrainingData.status == "approved")
             .order_by(TrainingData.created_at.asc())
         )
         result = await db.execute(query)
@@ -47,8 +47,8 @@ async def run_async_retraining_job() -> Dict[str, Any]:
             return {"status": "skipped", "reason": "insufficient_data", "count": len(dataset)}
 
         print(f"[AUTO-RETRAIN] Training model with {len(dataset)} verified samples (Async)...")
-        texts = [data.text for data in dataset]
-        labels = [data.category for data in dataset]
+        texts = [data.prompt for data in dataset]
+        labels = [data.intent for data in dataset]
 
         path = train_and_save_pipeline(texts, labels)
         return {"status": "success", "artifact_path": path, "count": len(dataset)}
@@ -62,7 +62,7 @@ def run_sync_retraining_job() -> Dict[str, Any]:
         with Session(sync_engine) as db:
             query = (
                 select(TrainingData)
-                .where(TrainingData.verified.is_(True))
+                .where(TrainingData.status == "approved")
                 .order_by(TrainingData.created_at.asc())
             )
             dataset = db.scalars(query).all()
@@ -72,8 +72,8 @@ def run_sync_retraining_job() -> Dict[str, Any]:
                 return {"status": "skipped", "reason": "insufficient_data", "count": len(dataset)}
 
             print(f"[AUTO-RETRAIN] Training model with {len(dataset)} verified samples (Sync)...")
-            texts = [data.text for data in dataset]
-            labels = [data.category for data in dataset]
+            texts = [data.prompt for data in dataset]
+            labels = [data.intent for data in dataset]
 
             path = train_and_save_pipeline(texts, labels)
             return {"status": "success", "artifact_path": path, "count": len(dataset)}

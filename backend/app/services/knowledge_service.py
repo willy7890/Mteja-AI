@@ -58,10 +58,10 @@ class KnowledgeBaseService:
             if rows:
                 self.documents = [
                     {
-                        "question": row.question,
-                        "answer": row.answer,
-                        "category": str(row.category or ""),
-                        "content": f"{row.question} {row.answer}",
+                        "question": row.prompt,
+                        "answer": row.completion,
+                        "category": str(row.intent or ""),
+                        "content": f"{row.prompt} {row.completion}",
                     }
                     for row in rows
                 ]

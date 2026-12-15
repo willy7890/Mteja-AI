@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Bot,
   Sparkles,
@@ -7,7 +7,10 @@ import {
   RefreshCw,
   Save,
   Check,
+  Loader2,
+  X,
 } from 'lucide-react';
+import { apiPost } from '../api';
 
 function AiAgentPage() {
   const [activeTab, setActiveTab] = useState('teach');
@@ -27,8 +30,20 @@ function AiAgentPage() {
   const [simMessages, setSimMessages] = useState([]);
   const [simInput, setSimInput] = useState('');
   const [isSimTyping, setIsSimTyping] = useState(false);
+  const [conversationId, setConversationId] = useState(null);
+  const [chatError, setChatError] = useState(null);
 
-  const handleSimSend = (e) => {
+  const scrollRef = useRef(null);
+
+  const scrollToBottom = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  };
+
+  useEffect(() => { scrollToBottom(); }, [simMessages]);
+
+  const handleSimSend = async (e) => {
     e.preventDefault();
     if (!simInput.trim()) return;
 
@@ -36,45 +51,57 @@ function AiAgentPage() {
     setSimMessages((prev) => [...prev, { sender: 'user', text: userText }]);
     setSimInput('');
     setIsSimTyping(true);
+    setChatError(null);
 
-    setTimeout(() => {
-      let aiReply =
-        'Asante kwa ujumbe wako. Nimerekodi na nitakusaidia sasa hivi.';
-      let intent = 'General Inquiry';
-
-      const lower = userText.toLowerCase();
-      if (
-        lower.includes('delivery') ||
-        lower.includes('wapi') ||
-        lower.includes('eneo')
-      ) {
-        aiReply =
-          'Tunafanya delivery maeneo mbalimbali. Tafadhali niambie eneo lako ili nikupe gharama sahihi.';
-        intent = 'Delivery Inquiry';
-      } else if (
-        lower.includes('bei') ||
-        lower.includes('price') ||
-        lower.includes('gharama')
-      ) {
-        aiReply =
-          'Bei zinategemea bidhaa. Niambie bidhaa unayotafuta ili nikupe bei sahihi.';
-        intent = 'Pricing Inquiry';
-      } else if (
-        lower.includes('lipa') ||
-        lower.includes('payment') ||
-        lower.includes('mpesa')
-      ) {
-        aiReply =
-          'Unaweza kulipa kupitia mobile money au bank transfer. Nitakupa maelezo baada ya kuthibitisha oda.';
-        intent = 'Payment Inquiry';
+    try {
+      const res = await apiPost('/api/v1/agents/chat', {
+        message: userText,
+        conversation_id: conversationId,
+      });
+      if (res.conversation_id && !conversationId) {
+        setConversationId(res.conversation_id);
       }
-
+      if (!res.ok) {
+        setSimMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: res.reply || `Error: ${res.error || 'AI service unavailable'}`,
+            intent: 'Error',
+            latency: '—',
+            error: true,
+          },
+        ]);
+        setChatError(res.error || 'AI service returned an error.');
+      } else {
+        setSimMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: res.reply || 'I received your message.',
+            intent: res.escalate ? 'Escalated' : (res.requires_approval ? 'Approval required' : 'Completed'),
+            latency: res.iterations ? `${res.iterations} step(s)` : '—',
+            data: res.tool_results,
+            pending_actions: res.pending_actions,
+          },
+        ]);
+      }
+    } catch (err) {
       setSimMessages((prev) => [
         ...prev,
-        { sender: 'ai', text: aiReply, intent, latency: '1.2s' },
+        {
+          sender: 'ai',
+          text: 'Samahani, mfumo wa AI haipasuki sasa. Tafadhali angalia mazingira ya OPENAI_API_KEY. (Sorry, the AI service is not reachable right now.)',
+          intent: 'Error',
+          latency: '—',
+          error: true,
+        },
       ]);
+      setChatError(err?.message || 'AI service unreachable.');
+    } finally {
       setIsSimTyping(false);
-    }, 800);
+      scrollToBottom();
+    }
   };
 
   const handleSaveConfig = () => {
@@ -515,7 +542,7 @@ function AiAgentPage() {
               </button>
             </div>
 
-            <div className="flex-1 p-4 overflow-y-auto space-y-3">
+            <div ref={scrollRef} className="flex-1 p-4 overflow-y-auto space-y-3">
               {simMessages.length === 0 && (
                 <p className="text-xs text-center text-[#68756F] mt-10">
                   Type a message to test the AI
@@ -530,13 +557,36 @@ function AiAgentPage() {
                     className={`max-w-md p-3 rounded-xl text-xs ${
                       msg.sender === 'user'
                         ? 'bg-[#10231C] text-white rounded-br-none'
-                        : 'bg-[#F7F6F1] border border-[#E2E4DF] text-[#14201B] rounded-bl-none'
+                        : msg.error
+                          ? 'bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-bl-none'
+                          : 'bg-[#F7F6F1] border border-[#E2E4DF] text-[#14201B] rounded-bl-none'
                     }`}
                   >
                     <p>{msg.text}</p>
                     {msg.intent && (
                       <div className="mt-2 pt-1.5 border-t border-[#E2E4DF] text-[10px] text-[#287A59]">
                         Intent: <b>{msg.intent}</b> · {msg.latency}
+                      </div>
+                    )}
+                    {msg.data && Array.isArray(msg.data) && msg.data.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#E2E4DF]">
+                        <div className="text-[10px] text-[#68756F] mb-1">Tool results:</div>
+                        {msg.data.map((d, di) => (
+                          <div key={di} className="text-[10px] text-[#14201B] mb-1">
+                            {d.ok ? '✓' : '✗'} {d.audit?.tool || 'tool'}
+                            {d.error ? `: ${d.error}` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {msg.pending_actions && msg.pending_actions.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#FCA5A5]">
+                        <div className="text-[10px] text-[#991B1B] font-bold mb-1">⚠ Approval required before applying:</div>
+                        {msg.pending_actions.map((a, ai) => (
+                          <div key={ai} className="text-[10px] text-[#14201B] mb-1">
+                            {a.data?.proposed_price ? `Propose ${a.audit?.tool}: ${a.data.old_price} → ${a.data.proposed_price}` : JSON.stringify(a).slice(0, 120)}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>

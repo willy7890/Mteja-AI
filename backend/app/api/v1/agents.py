@@ -1,11 +1,14 @@
 # agents API endpoints for MTEJA AI
 # REST routes for agents resource (CRUD + domain actions)
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.agent.service import AgentService
 from app.agents.analytics_agent import (
     analyze_customer_sentiment,
     generate_business_insight,
@@ -66,3 +69,28 @@ async def search_knowledge_base_endpoint(
     return {"status": "success", "query": payload.query, "results": results}
   except Exception as e:
     raise HTTPException(status_code=500, detail=str(e))
+
+class AgentChatRequest(BaseModel):
+  message: str
+  conversation_id: Optional[int] = None
+
+
+@router.post("/chat", status_code=status.HTTP_200_OK, tags=["AI & Analytics Agent"])
+async def agent_chat(
+  payload: AgentChatRequest,
+  current_user: User = Depends(get_current_user),
+  db: AsyncSession = Depends(get_db),
+):
+  """Genuine agentic business chat: LLM-driven tool calling over real data."""
+  service = AgentService()
+  try:
+    return await service.chat(
+      org_id=current_user.organization_id,
+      user_id=current_user.id,
+      conversation_id=payload.conversation_id,
+      message=payload.message,
+    )
+  except HTTPException:
+    raise
+  except Exception as exc:
+    raise HTTPException(status_code=502, detail=f"Agent error: {exc}")

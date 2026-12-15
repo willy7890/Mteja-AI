@@ -314,6 +314,8 @@ app = FastAPI(
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     # Return JSON so CORSMiddleware can attach CORS headers (uncaught exceptions would otherwise lose them).
+    import logging
+    logging.getLogger(__name__).exception("Unhandled server error: %s", exc)
     return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
 
 

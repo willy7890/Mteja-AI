@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.agent.provider import get_provider
 from app.models.conversation import Conversation
 from app.models.stock import Stock
 from app.models.user import User
@@ -195,3 +196,22 @@ async def generate_reply(
         conversation_history=payload.conversation_history,
     )
     return result
+
+
+@router.get("/models", tags=["AI"])
+async def list_models():
+    """Provider-specific model discovery.
+
+    Returns real models reported by the configured LLM provider
+    (OpenAI /v1/models). Never a hardcoded or fake list. If the provider
+    is not configured or unreachable, an empty model list and an honest
+    health status are returned.
+    """
+    provider = get_provider("openai")
+    models = await provider.list_models()
+    health = await provider.health_check()
+    return {
+        "provider": "openai",
+        "models": models,
+        "health": health,
+    }

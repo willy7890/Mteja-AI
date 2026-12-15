@@ -9,13 +9,22 @@ from langchain_core.messages import HumanMessage, AIMessage
 
 # App Imports
 from app.services.knowledge_service import kb_service
+from app.core.config import settings
 
-# 1. Anzisha LLM Model
-llm = ChatOpenAI(
-    model="gpt-3.5-turbo", # Au "llama3-8b-8192" kama unatumia Groq
-    temperature=0.3,
-    api_key=os.getenv("OPENAI_API_KEY", "")
-)
+def _get_llm():
+    """Lazy-init LLM so missing env does not break app import/startup."""
+    api_key = (getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "") or "").strip()
+    if not api_key:
+        return None
+    kwargs = {
+        "model": "gpt-3.5-turbo", # Au "llama3-8b-8192" kama unatumia Groq
+        "temperature": 0.3,
+        "api_key": api_key,
+    }
+    base_url = (getattr(settings, "OPENAI_BASE_URL", "") or os.getenv("OPENAI_BASE_URL", "") or "").strip()
+    if base_url:
+        kwargs["base_url"] = base_url
+    return ChatOpenAI(**kwargs)
 
 # 2. Tengeneza System Prompt ya Mazungumzo
 SYSTEM_PROMPT = """
@@ -86,6 +95,9 @@ async def get_trained_rag_response(
     # HATUA YA 3: Tuma kwenda kwenye LLM ili kupata Jibu
     # ---------------------------------------------------------
     try:
+        llm = _get_llm()
+        if llm is None:
+            return "Samahani, huduma ya AI haijasanidiwa kwa sasa (OPENAI_API_KEY haipo). Tafadhali wasiliana na msimamizi."
         chain = prompt | llm
         response = await chain.ainvoke({
             "context": context_str,
