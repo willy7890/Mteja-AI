@@ -48,6 +48,7 @@ class ToolResult:
     action_id: Optional[int] = None
     requires_approval: bool = False
     applied: bool = False
+    duplicate: bool = False
     execution_time_ms: int = 0
     audit: dict = field(default_factory=dict)
 
@@ -59,6 +60,7 @@ class ToolResult:
             "action_id": self.action_id,
             "requires_approval": self.requires_approval,
             "applied": self.applied,
+            "duplicate": self.duplicate,
             "execution_time_ms": self.execution_time_ms,
             "audit": self.audit,
         }

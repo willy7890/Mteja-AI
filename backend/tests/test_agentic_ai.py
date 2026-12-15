@@ -279,12 +279,19 @@ async def test_discount_restrictions(event_loop):
         assert res.ok is False
         assert "exceeds configured max discount" in res.error
 
-        # Target below buying price floor -> blocked
-        res = await CalculateDiscount().execute(org_id=org_id, user_id=1, product_id=stock_id,
+        # Target below buying price floor -> blocked.
+        # Use a product whose max discount (50%) is large enough to reach
+        # below the buying price (2000), so the floor check is exercised.
+        floor_stock_id = await _create_stock(
+            conn, org_id,
+            overrides=dict(name="Floor Tea", sku="TEA-FLOOR", max_discount_percent=Decimal("50.00")),
+        )
+        res = await CalculateDiscount().execute(org_id=org_id, user_id=1, product_id=floor_stock_id,
                                                 discount_percent=Decimal("30"))
-        # 30% off 2500 = 1750 < buying 2000 -> blocked
+        # 30% off 2500 = 1750 < buying price 2000 -> blocked by floor
         assert res.ok is False
-        assert "below" in (res.error or "").lower() or "buying" in (res.error or "").lower()
+        err = (res.error or "").lower()
+        assert "buying" in err or "floor" in err or "below" in err
     finally:
         await _cleanup_stock(conn, org_id)
         await conn.close()
@@ -470,7 +477,8 @@ async def test_duplicate_execution_prevention(event_loop):
         )
         assert r1.ok is True
         assert r2.ok is True
-        assert r2.data.get("duplicate") is True
+        assert r2.duplicate is True
+        assert r2.data.get("action_id") == r1.data.get("action_id")
     finally:
         await _cleanup_stock(conn, org_id)
         await conn.close()

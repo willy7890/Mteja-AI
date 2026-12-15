@@ -21,6 +21,7 @@ from app.api.webhook_logs import router as webhook_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.rate_limit import RateLimitMiddleware
+from app.agent.provider import get_provider
 from app.integrations.telegram.webhook import router as telegram_webhook_router
 from app.models import (
     activity_log,
@@ -407,6 +408,27 @@ async def root():
 @app.get("/health", tags=["Health"])
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/v1/models", tags=["AI"])
+async def v1_models():
+    """Provider-specific model discovery.
+
+    Returns real models reported by the configured LLM provider
+    (OpenAI /v1/models). Never a hardcoded or fake list. If the provider
+    is not configured or unreachable, an empty model list and an honest
+    health status are returned. This resolves the historic
+    ``GET /v1/models`` 404.
+    """
+    provider = get_provider("openai")
+    models = await provider.list_models()
+    health = await provider.health_check()
+    return {
+        "object": "list",
+        "provider": "openai",
+        "data": models,
+        "health": health,
+    }
 
 
 @app.post(

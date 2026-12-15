@@ -298,9 +298,12 @@ class UpdateProductPrice(BaseTool):
                        "allowed": False},
             )
         # Price change always requires merchant approval (safe default).
-        await self._record_action(db, org_id, stock, user_id, "recommend", "pending",
-                                  old_price, None, new_price,
-                                  Decimal("0") if new_price == old_price else None,
+        discount = (
+            _pct(((old_price - new_price) / old_price) * Decimal("100"))
+            if old_price > 0 else Decimal("0")
+        )
+        action = await self._record_action(db, org_id, stock, user_id, "recommend", "pending",
+                                  old_price, new_price, None, discount,
                                   reason, "Pending merchant approval before price change is applied.",
                                   idempotency_key)
         await db.commit()
@@ -309,7 +312,7 @@ class UpdateProductPrice(BaseTool):
             applied=False,
             requires_approval=True,
             data={
-                "action_id": None,
+                "action_id": action.id,
                 "old_price": str(old_price),
                 "proposed_price": str(new_price),
                 "requires_approval": True,
