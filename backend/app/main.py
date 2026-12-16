@@ -92,6 +92,7 @@ class PredictionResponse(BaseModel):
 # ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Shared with ClassificationService and app.scripts.auto_retrain.
 MODEL_PATH = BASE_DIR / "models" / "intent_classifier.pkl"
 STATIC_DIR = BASE_DIR / "static"
 DOCS_DIR = BASE_DIR / "data" / "docs"
@@ -229,14 +230,21 @@ async def _load_kb_and_model():
         try:
             artifact = joblib.load(MODEL_PATH)
 
-            model_vectorizer = artifact["vectorizer"]
-            model_X_vectors = artifact["X_vectors"]
-            model_y_answers = artifact["y_answers"]
-
-            print(
-                f"✅ Intent Classifier loaded "
-                f"({model_X_vectors.shape[0]} vectors)."
-            )
+            if isinstance(artifact, dict):
+                model_vectorizer = artifact["vectorizer"]
+                model_X_vectors = artifact["X_vectors"]
+                model_y_answers = artifact["y_answers"]
+                print(
+                    f"✅ Intent Classifier loaded "
+                    f"({model_X_vectors.shape[0]} vectors)."
+                )
+            elif hasattr(artifact, "predict"):
+                # New retrained pipeline artifact. The legacy /predict route
+                # uses a similarity index, which this artifact does not store;
+                # ClassificationService handles intent predictions instead.
+                print("✅ Intent classifier pipeline loaded (ClassificationService).")
+            else:
+                print("⚠️ Unsupported intent model artifact format.")
 
         except Exception as e:
             print(f"⚠️ Failed to load ML model: {e}")

@@ -71,44 +71,61 @@ function AiAgentPage() {
     setIsSimTyping(true);
 
     try {
-      const res = await apiPost('/api/v1/agents/chat', {
+      // Use the real AI simulator endpoint backed by the shared Gemini agent.
+      const res = await apiPost('/api/v1/ai/generate-reply', {
         message: userText,
         conversation_id: conversationId,
+        channel: 'simulator',
       });
       if (res.conversation_id && !conversationId) {
         setConversationId(res.conversation_id);
       }
-      if (!res.ok) {
+
+      const failed = res.success === false || res.ok === false || res.fallback === true;
+      if (failed) {
         setSimMessages((prev) => [
           ...prev,
           {
             sender: 'ai',
-            text: res.reply || `Error: ${res.error || 'AI service unavailable'}`,
+            text:
+              res.reply ||
+              'Samahani, mfumo wa AI haukuweza kujibu sasa. Tafadhali jaribu tena. (Sorry, the AI could not respond right now. Please try again.)',
             intent: 'Error',
             latency: '—',
             error: true,
           },
         ]);
-        setChatError(res.error || 'AI service returned an error.');
       } else {
         setSimMessages((prev) => [
           ...prev,
           {
             sender: 'ai',
             text: res.reply || 'I received your message.',
-            intent: res.escalate ? 'Escalated' : (res.requires_approval ? 'Approval required' : 'Completed'),
+            intent:
+              res.intent && res.intent !== 'general_inquiry'
+                ? `${res.intent}${res.escalate ? ' · Escalated' : ''}${res.requires_approval ? ' · Approval required' : ''}`
+                : res.escalate
+                  ? 'Escalated'
+                  : res.requires_approval
+                    ? 'Approval required'
+                    : 'Completed',
             latency: res.iterations ? `${res.iterations} step(s)` : '—',
             data: res.tool_results,
             pending_actions: res.pending_actions,
           },
         ]);
       }
-    } catch {
+    } catch (err) {
+      const detail =
+        err?.response?.data?.detail ||
+        err?.detail ||
+        err?.message ||
+        'AI service unavailable';
       setSimMessages((prev) => [
         ...prev,
         {
           sender: 'ai',
-          text: 'Samahani, mfumo wa AI haipasuki sasa. Tafadhali angalia mazingira ya GEMINI_API_KEY. (Sorry, the AI service is not reachable right now.)',
+          text: `Samahani, ombi halikufanikiwa. (${detail})`,
           intent: 'Error',
           latency: '—',
           error: true,

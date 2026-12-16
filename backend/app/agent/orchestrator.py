@@ -274,13 +274,30 @@ class AgentOrchestrator:
 
         except Exception as exc:
             logging.getLogger(__name__).exception("Agentic loop failed")
+            message = str(exc)
+            if "429" in message or "quota" in message.lower():
+                reply = (
+                    "Samahani, kikomo cha matumizi ya AI kimefikiwa kwa sasa. Tafadhali jaribu tena baadaye. "
+                    "(Sorry, the AI usage limit was reached. Please try again later.)"
+                )
+                error = "ai_quota_exceeded"
+            elif "GEMINI_MODEL" in message or "not configured" in message.lower():
+                reply = (
+                    "Samahani, huduma ya AI haijasanidiwa kikamilifu. "
+                    "Tafadhali hakikisha GEMINI_API_KEY na GEMINI_MODEL vimewekwa kwenye mazingira ya backend. "
+                    "(Sorry, the AI service is not fully configured. Set GEMINI_API_KEY and GEMINI_MODEL in the backend environment.)"
+                )
+                error = "llm_not_configured"
+            else:
+                reply = (
+                    "Samahani, mfumo wa AI haukuweza kukamilisha ombi hili kwa sasa. Tafadhali jaribu tena. "
+                    "(Sorry, the AI could not complete this request right now. Please try again.)"
+                )
+                error = "provider_error"
             return {
                 "ok": False,
-                "error": "provider_error",
-                "reply": (
-                    "Samahani, mfumo wa AI umepitia changamoto na haikuweza kutunga maombi yako. "
-                    "(Sorry, the AI service encountered an error and could not complete your request.)"
-                ),
+                "error": error,
+                "reply": reply,
                 "tool_results": tool_results_summary,
                 "iterations": iterations,
                 "escalate": used_escalate_tool,

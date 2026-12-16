@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.conversation import Conversation
 from app.models.user import User
+from app.services.classification_service import classification_service
 
 router = APIRouter(prefix="/ai", tags=["AI"])
 
@@ -67,11 +68,14 @@ async def generate_reply(
 
     reply = result.get("reply") or ""
     ok = bool(result.get("ok"))
+    intent = classification_service.predict(message)
     return {
         "reply": reply,
         "success": ok,
         "fallback": not ok,
         "agent": "mteja_agentic_ai",
+        "intent": intent.get("intent"),
+        "intent_confidence": intent.get("confidence"),
         "provider": getattr(settings, "AI_PROVIDER", "gemini"),
         "conversation_id": result.get("conversation_id", conversation_id),
         "requires_approval": bool(result.get("requires_approval")),
