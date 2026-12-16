@@ -345,6 +345,13 @@ export const InboxPage: React.FC<InboxPageProps> = ({
             <span>Phone Voice</span>
           </span>
         );
+      case 'telegram':
+        return (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#229ED9] bg-[#229ED9]/10 px-2 py-0.5 rounded-full">
+            <MessageSquare className="w-3 h-3" />
+            <span>Telegram</span>
+          </span>
+        );
     }
   };
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 72" fill="none" role="img" aria-label="MtejaAI logo">
+  <defs>
+    <linearGradient id="pbg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#163A5F"/>
+      <stop offset="100%" stop-color="#091C33"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4,4)">
+    <rect x="0" y="0" width="64" height="64" rx="18" fill="url(#pbg2)"/>
+    <path d="M18 40C18 27.5 24 20.5 32 16C40 20.5 46 27.5 46 40" stroke="#8BE3D8" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M21.4 37.8L28.2 33.8" stroke="#8BE3D8" stroke-width="2" stroke-linecap="round"/>
+    <path d="M42.6 37.8L35.8 33.8" stroke="#8BE3D8" stroke-width="2" stroke-linecap="round"/>
+    <path d="M32 20.2V27" stroke="#8BE3D8" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="18" cy="40" r="3.5" fill="#19B8A2"/>
+    <circle cx="32" cy="16" r="3.8" fill="#19B8A2"/>
+    <circle cx="46" cy="40" r="3.5" fill="#19B8A2"/>
+    <circle cx="32" cy="32" r="4.6" fill="#3FA9F5"/>
+    <path d="M24.5 46H39.5" stroke="#3FA9F5" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <text x="84" y="45" font-family="Manrope,Inter,Arial,sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5" fill="#14283D">Mteja</text>
+  <text x="184" y="45" font-family="Manrope,Inter,Arial,sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5" fill="#129C8A">AI</text>
+</svg>

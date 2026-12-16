@@ -199,6 +199,7 @@ class AgentOrchestrator:
 
         iterations = 0
         tool_results_summary: list[dict] = []
+        used_escalate_tool = False
 
         try:
             while iterations < MAX_ITERATIONS:
@@ -216,7 +217,7 @@ class AgentOrchestrator:
                         ),
                         "tool_results": tool_results_summary,
                         "iterations": iterations,
-                        "escalate": False,
+                        "escalate": used_escalate_tool,
                     }
 
                 # Execute requested tool calls and feed results back.
@@ -228,6 +229,8 @@ class AgentOrchestrator:
                 for tool_call in response.tool_calls:
                     name = tool_call.get("name")
                     args = dict(tool_call.get("args") or {})
+                    if name == "escalate_to_human":
+                        used_escalate_tool = True
                     result = await self.registry.execute(
                         name,
                         org_id=org_id,
@@ -254,7 +257,7 @@ class AgentOrchestrator:
                         "requires_approval": True,
                         "tool_results": tool_results_summary,
                         "iterations": iterations,
-                        "escalate": False,
+                        "escalate": used_escalate_tool,
                         "pending_actions": pending,
                     }
 
@@ -269,7 +272,7 @@ class AgentOrchestrator:
                 ),
                 "tool_results": tool_results_summary,
                 "iterations": iterations,
-                "escalate": False,
+                "escalate": used_escalate_tool,
             }
 
         # Exceeded iteration limit: return what we have honestly.
@@ -286,7 +289,7 @@ class AgentOrchestrator:
             ),
             "tool_results": tool_results_summary,
             "iterations": iterations,
-            "escalate": False,
+            "escalate": used_escalate_tool,
         }
 
     @staticmethod

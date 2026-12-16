@@ -14,6 +14,11 @@ Telegram Update
     -> AgentService.chat(...)  (Gemini agentic loop with tools)
     -> save messages via AgentService (channel="telegram")
     -> send reply to the Telegram chat (message split, max 4096 chars)
+
+Every Telegram customer message is processed by the shared agentic
+engine. The same tool registry, business context retrieval, teach-your-AI
+instructions, tone/language settings, working hours, escalation rules and
+inventory/pricing tools are used - there is no separate Telegram prompt.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from typing import Any, Optional
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.agent.service import AgentService
@@ -117,11 +123,12 @@ class TelegramApiClient:
     async def send_message(self, chat_id: str, text: str) -> dict:
         if not text:
             return {}
-        for chunk in split_telegram_message(text):
+        chunks = split_telegram_message(text)
+        for chunk in chunks:
             await self._request(
                 "sendMessage", {"chat_id": str(chat_id), "text": chunk}
             )
-        return {"sent": True, "chunks": len(split_telegram_message(text))}
+        return {"sent": True, "chunks": len(chunks)}
 
 
 # --------------------------------------------------------------------------- #
@@ -142,6 +149,11 @@ def _get_token(integration: ChannelIntegration) -> str:
     return str(token).strip()
 
 
+def _get_webhook_secret(integration: ChannelIntegration) -> Optional[str]:
+    secret = _parse_credentials(integration).get("webhook_secret")
+    return str(secret) if secret else None
+
+
 async def find_integration_by_webhook_secret(secret: str) -> Optional[ChannelIntegration]:
     """Find the ChannelIntegration whose stored webhook secret matches."""
     if not secret:
@@ -149,7 +161,8 @@ async def find_integration_by_webhook_secret(secret: str) -> Optional[ChannelInt
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(
             select(ChannelIntegration).where(
-                ChannelIntegration.channel_name == "telegram"
+                ChannelIntegration.channel_name == "telegram",
+                ChannelIntegration.is_active == True,  # noqa: E712
             )
         )).scalars().all()
     for integration in rows:
@@ -178,25 +191,83 @@ async def _record_update(db, update_id: str) -> bool:
     )
     if result.scalar_one_or_none() is not None:
         return False
-    db.add(TelegramUpdate(update_id=update_id))
-    await db.commit()
+    try:
+        db.add(TelegramUpdate(update_id=update_id))
+        await db.commit()
+    except IntegrityError:
+        # Concurrent duplicate insert (unique constraint on update_id).
+        await db.rollback()
+        return False
     return True
 
 
-async def _handle_non_text(chat_id: str) -> None:
-    token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
+def detect_escalation(text: str) -> Optional[str]:
+    """Return an escalation reason if the customer explicitly asked for a
+    human / raised a human-only issue (see the shared escalation rules)."""
+    from app.services.ai.escalation import should_escalate_by_keywords
+
+    return should_escalate_by_keywords(text)
+
+
+def _has_escalation_tool_result(result: dict) -> bool:
+    """True when the agent used the escalate_to_human tool or reported a
+    pending human escalation."""
+    if result.get("escalate"):
+        return True
+    for tr in result.get("tool_results") or []:
+        if not isinstance(tr, dict):
+            continue
+        data = tr.get("data")
+        if isinstance(data, dict) and data.get("escalated"):
+            return True
+    return False
+
+
+async def _escalate_conversation(conversation: Conversation, reason: str) -> Conversation:
+    """Create a real escalation record (EscalationLog) and move the
+    conversation into human handover."""
+    from app.services.handoff_service import escalate_conversation
+
+    async with AsyncSessionLocal() as db:
+        conv = await db.get(Conversation, conversation.id)
+        if conv is None:
+            raise ValueError("Conversation not found")
+        conv = await escalate_conversation(
+            db,
+            conv,
+            reason=reason,
+            triggered_by="ai_agent",
+        )
+    return conv
+
+
+async def _send_system(chat_id: str, text: str, integration: Optional[ChannelIntegration] = None) -> None:
+    token = _get_token(integration) if integration is not None else ""
+    if not token:
+        token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
     if not token:
         return
     client = TelegramApiClient(token)
-    await client.send_message(chat_id, "Samahani, naweza kusoma na kujibu ujumbe wa maandishi (text) pekee.")
+    try:
+        await client.send_message(chat_id, text)
+    except TelegramApiError as exc:
+        logger.warning("Failed to send Telegram system message: %s", exc)
 
 
-async def _send_system(chat_id: str, text: str) -> None:
-    token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
+async def _handle_non_text(chat_id: str, integration: Optional[ChannelIntegration] = None) -> None:
+    token = _get_token(integration) if integration is not None else ""
+    if not token:
+        token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
     if not token:
         return
     client = TelegramApiClient(token)
-    await client.send_message(chat_id, text)
+    try:
+        await client.send_message(
+            chat_id,
+            "Samahani, naweza kusoma na kujibu ujumbe wa maandishi (text) pekee.",
+        )
+    except TelegramApiError as exc:
+        logger.warning("Failed to send non-text notice: %s", exc)
 
 
 async def process_telegram_update(
@@ -224,11 +295,15 @@ async def process_telegram_update(
         return
 
     if not text:
-        await _handle_non_text(chat_id)
+        await _handle_non_text(chat_id, integration)
         return
 
     if text == "/start":
-        await _send_system(chat_id, "Habari! Karibu Mteja AI. Nawezaje kukusaidia leo?")
+        await _send_system(
+            chat_id,
+            "Habari! Karibu Mteja AI. Nawezaje kukusaidia leo?",
+            integration,
+        )
         return
 
     link_result = await find_integration_link(integration, chat_id)
@@ -237,6 +312,7 @@ async def process_telegram_update(
             chat_id,
             "Samahani, chat yako haijalungishwa kwa biashara. "
             "Tafadhali weka jumuiya kwa bot kwa kutumia /start kisha login.",
+            integration,
         )
         return
 
@@ -247,6 +323,26 @@ async def process_telegram_update(
         await _send_system(
             chat_id,
             "Mteja-AI inaendelea kushughulikia mazungumzo haya (human takeover in progress).",
+            integration,
+        )
+        return
+
+    # An explicit human request (e.g. "Naomba kuongea na mtu")
+    # escalates immediately, before any AI round-trip.
+    escalation_reason = detect_escalation(text)
+    if escalation_reason is not None and conversation is not None:
+        try:
+            await _escalate_conversation(
+                conversation,
+                escalation_reason,
+            )
+        except Exception as exc:
+            logger.error("Failed to escalate conversation: %s", exc)
+        await _send_system(
+            chat_id,
+            "Nimepanga mazungumzo yako kwa msimamizi. "
+            "Msimamizi atakapofika atakuita.",
+            integration,
         )
         return
 
@@ -267,15 +363,24 @@ async def process_telegram_update(
             "Tafadhali jaribu tena."
         )
 
-    # Escalation handling: route the conversation to a human.
-    if result.get("escalate"):
-        async with AsyncSessionLocal() as db:
-            conv = await db.get(Conversation, conversation.id)
-            if conv is not None:
-                conv.current_handler = HandlerType.HUMAN.value
-                conv.status = ConversationStatus.ESCALATED.value
-                conv.escalation_reason = "AI agent requested human escalation"
-                await db.commit()
+    # Escalation handling: route the conversation to a human when the
+    # agent decided a human is required.
+    if result is not None and _has_escalation_tool_result(result):
+        if conversation is not None:
+            try:
+                await _escalate_conversation(
+                    conversation,
+                    "AI agent requested human escalation",
+                )
+            except Exception as exc:
+                logger.error("Failed to escalate conversation: %s", exc)
+        await _send_system(
+            chat_id,
+            "Nimepanga mazungumzo yako kwa msimamizi. "
+            "Msimamizi atakapofika atakuita.",
+            integration,
+        )
+        return
 
     if not reply:
         return
@@ -317,12 +422,13 @@ async def find_integration_link(integration: ChannelIntegration, chat_id: str):
             )
             db.add(customer)
             await db.flush()
+        # Reuse the customer's latest telegram conversation so that
+        # multi-turn messages continue the same conversation.
         conv_result = await db.execute(
             select(Conversation).where(
                 Conversation.organization_id == user.organization_id,
                 Conversation.customer_id == customer.id,
                 Conversation.channel == "telegram",
-                Conversation.status == "open",
             ).order_by(Conversation.id.desc())
         )
         conversation = conv_result.scalars().first()
@@ -352,5 +458,6 @@ async def end_human_handover(conversation_id: int) -> Optional[Conversation]:
             conversation.current_handler = HandlerType.AI.value
             conversation.status = ConversationStatus.OPEN.value
             conversation.escalation_reason = None
+            conversation.escalated_at = None
             await db.commit()
         return conversation

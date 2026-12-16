@@ -21,6 +21,19 @@ from app.core.database import AsyncSessionLocal
 from app.models.conversation import Conversation
 from app.models.message import Message, SenderType
 from app.models.user import User
+from app.services.language_detection_service import LanguageDetectionService
+
+
+def _language_fields(text: str) -> dict:
+    """Detect the language of a message and return the Message field
+    values (mirrors the detected_language columns on messages)."""
+    detection = LanguageDetectionService.detect(text or "")
+    return {
+        "detected_language": detection.get("language"),
+        "language_confidence": detection.get("confidence"),
+        "is_sheng": bool(detection.get("is_sheng", False)),
+        "is_code_switching": bool(detection.get("is_code_switching", False)),
+    }
 
 
 class AgentService:
@@ -69,6 +82,7 @@ class AgentService:
                     sender_name=user.full_name or f"User {user_id}",
                     direction="inbound",
                     channel=channel,
+                    **_language_fields(message.strip()),
                 )
                 db.add(user_msg)
                 await db.flush()
@@ -93,6 +107,7 @@ class AgentService:
                         sender_name="Mteja AI",
                         direction="outbound",
                         channel=channel,
+                        **_language_fields(reply),
                     )
                     db.add(ai_msg)
                 await db.commit()

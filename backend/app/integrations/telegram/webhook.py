@@ -53,5 +53,15 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             detail="Invalid Telegram webhook secret token",
         )
 
+    # Log without secrets or message content (the payload may be large
+    # and must not be echoed anywhere).
+    if isinstance(data, dict):
+        update_id = data.get("update_id")
+        logger.info(
+            "Telegram webhook accepted: update_id=%s integration_id=%s",
+            update_id,
+            integration.id,
+        )
+
     background_tasks.add_task(process_telegram_update, data, integration)
     return {"status": "ok"}
