@@ -77,7 +77,7 @@ class GeminiChatModel(LLMChatModel):
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-4-hydrogen",
         base_url: Optional[str] = None,
         temperature: float = 0.3,
         timeout: int = 30,
@@ -175,7 +175,7 @@ class GeminiProvider(LLMProvider):
         self.model = (
             getattr(settings, "GEMINI_MODEL", None)
             or os.getenv("GEMINI_MODEL")
-            or "gemini-2.5-flash"
+            or "gemini-4-hydrogen"
         ).strip()
         self.base_url = (
             getattr(settings, "GEMINI_BASE_URL", None)

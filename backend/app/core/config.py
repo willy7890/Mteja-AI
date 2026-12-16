@@ -44,7 +44,7 @@ class Settings(BaseSettings):
 
     # Google Gemini Configuration (primary provider)
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-4-hydrogen"
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
 
     # OpenAI & AI Configuration (optional fallback provider)
