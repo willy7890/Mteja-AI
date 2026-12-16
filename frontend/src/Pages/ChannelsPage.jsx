@@ -126,13 +126,14 @@ function ChannelsPage() {
         if (channel.type !== 'telegram') return channel;
         const bot = status?.bot;
         const connected = Boolean(status?.connected && status?.webhook?.configured);
+        const totalConversations = status?.stats?.total_conversations ?? 0;
         return {
           ...channel,
           connected,
           accountInfo: connected && bot?.username ? `@${bot.username}` : 'Not connected',
           lastSync: connected ? 'Just now' : '—',
           statusText: connected
-            ? 'Receiving Telegram messages'
+            ? `Receiving Telegram messages · ${totalConversations} conversation(s)`
             : status?.error || 'Connect bot to receive messages',
         };
       })

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   Bot,
   Sparkles,
@@ -7,12 +7,15 @@ import {
   RefreshCw,
   Save,
   Check,
-  Loader2,
-  X,
 } from 'lucide-react';
 import { apiPost } from '../api';
+import { API_BASE_URL } from '../api/Client';
 
 function AiAgentPage() {
+  const getStatusDotClass = (status) => {
+    if (!status || !status.configured || !status.reachable) return 'bg-[#F59E0B]';
+    return 'bg-[#22C55E]';
+  };
   const [activeTab, setActiveTab] = useState('teach');
 
   const [businessDesc, setBusinessDesc] = useState('');
@@ -31,7 +34,7 @@ function AiAgentPage() {
   const [simInput, setSimInput] = useState('');
   const [isSimTyping, setIsSimTyping] = useState(false);
   const [conversationId, setConversationId] = useState(null);
-  const [chatError, setChatError] = useState(null);
+  const [providerStatus, setProviderStatus] = useState(null);
 
   const scrollRef = useRef(null);
 
@@ -40,6 +43,21 @@ function AiAgentPage() {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   };
+
+  const checkProviderStatus = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL || 'http://127.0.0.1:8000'}/api/v1/ai/models`);
+      const data = await res.json();
+      setProviderStatus(data.health || { provider: 'unknown', configured: false });
+    } catch {
+      setProviderStatus({ provider: 'unknown', configured: false, reachable: false });
+    }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+    checkProviderStatus();
+  }, []);
 
   useEffect(() => { scrollToBottom(); }, [simMessages]);
 
@@ -51,7 +69,6 @@ function AiAgentPage() {
     setSimMessages((prev) => [...prev, { sender: 'user', text: userText }]);
     setSimInput('');
     setIsSimTyping(true);
-    setChatError(null);
 
     try {
       const res = await apiPost('/api/v1/agents/chat', {
@@ -86,18 +103,17 @@ function AiAgentPage() {
           },
         ]);
       }
-    } catch (err) {
+    } catch {
       setSimMessages((prev) => [
         ...prev,
         {
           sender: 'ai',
-          text: 'Samahani, mfumo wa AI haipasuki sasa. Tafadhali angalia mazingira ya OPENAI_API_KEY. (Sorry, the AI service is not reachable right now.)',
+          text: 'Samahani, mfumo wa AI haipasuki sasa. Tafadhali angalia mazingira ya GEMINI_API_KEY. (Sorry, the AI service is not reachable right now.)',
           intent: 'Error',
           latency: '—',
           error: true,
         },
       ]);
-      setChatError(err?.message || 'AI service unreachable.');
     } finally {
       setIsSimTyping(false);
       scrollToBottom();
@@ -515,7 +531,12 @@ function AiAgentPage() {
               {[
                 'Habari, mnazo delivery Kinondoni?',
                 'Bei ya bidhaa yenu ni ngapi?',
-                'Naomba namba ya Lipa Namba',
+                'Naomba namba ya Lipa Namba.',
+                'Ni bidhaa gani zinakaribia kuisha?',
+                'Naweza kupata faida kiasi gani nikikubali punguzo hili?',
+                'Unapigania saa ngapi?',
+                'Ni nambari gani ya simu yako?',
+                'Nitakusaidiani nini?'
               ].map((q) => (
                 <button
                   key={q}
@@ -531,9 +552,14 @@ function AiAgentPage() {
           <div className="flex-1 flex flex-col">
             <div className="p-3 border-b border-[#E2E4DF] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#35D98A] animate-pulse" />
-                <span className="text-xs font-bold text-[#10231C]">Test Bot</span>
+                <span className={`w-2.5 h-2.5 rounded-full ${getStatusDotClass(providerStatus)} animate-pulse`} />
+                <span className="text-xs font-bold text-[#10231C]">Test Bot ({providerStatus?.provider || '—'})</span>
               </div>
+              {providerStatus && !providerStatus?.configured && (
+                <div className="text-xs text-red-600 flex items-center gap-1">
+                  ⚠ Gemini not configured
+                </div>
+              )}
               <button
                 onClick={() => setSimMessages([])}
                 className="text-[11px] text-[#68756F] flex items-center gap-1"
@@ -566,6 +592,11 @@ function AiAgentPage() {
                     {msg.intent && (
                       <div className="mt-2 pt-1.5 border-t border-[#E2E4DF] text-[10px] text-[#287A59]">
                         Intent: <b>{msg.intent}</b> · {msg.latency}
+                      </div>
+                    )}
+                    {msg.escalated && (
+                      <div className="mt-2 pt-1.5 border-t border-[#F59E0B] text-[10px] text-[#991B1B] font-bold">
+                        ⚠ Escalated to human agent
                       </div>
                     )}
                     {msg.data && Array.isArray(msg.data) && msg.data.length > 0 && (

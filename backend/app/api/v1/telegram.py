@@ -167,6 +167,9 @@ async def _get_telegram_integration(db, organization_id: int) -> ChannelIntegrat
 async def telegram_status(
     current_user: User = Depends(get_current_user),
 ):
+    from app.models.conversation import Conversation
+    from app.models.message import Message
+
     async with AsyncSessionLocal() as db:
         integration = await _get_telegram_integration(
             db, current_user.organization_id
@@ -186,6 +189,38 @@ async def telegram_status(
                 "webhook": {"configured": False},
             }
 
+        # Conversation / message counts for this organization (Telegram channel).
+        total_conversations = 0
+        recent_messages = []
+        try:
+            conv_result = await db.execute(
+                select(Conversation).where(
+                    Conversation.organization_id == current_user.organization_id,
+                    Conversation.channel == "telegram",
+                )
+            )
+            convs = conv_result.scalars().all()
+            total_conversations = len(convs)
+            if convs:
+                msg_result = await db.execute(
+                    select(Message).where(
+                        Message.conversation_id.in_([c.id for c in convs]),
+                        Message.channel == "telegram",
+                    ).order_by(Message.id.desc()).limit(5)
+                )
+                recent_messages = [
+                    {
+                        "id": m.id,
+                        "conversation_id": m.conversation_id,
+                        "sender": m.sender_type,
+                        "content": m.content,
+                        "created_at": str(m.created_at),
+                    }
+                    for m in msg_result.scalars().all()
+                ]
+        except Exception:
+            pass
+
     bot = bot_result["result"]
     webhook = webhook_result["result"]
 
@@ -204,6 +239,10 @@ async def telegram_status(
             "url": webhook.get("url"),
             "pending_updates": webhook.get("pending_update_count", 0),
             "last_error": webhook.get("last_error_message"),
+        },
+        "stats": {
+            "total_conversations": total_conversations,
+            "recent_messages": recent_messages,
         },
     }
 
@@ -291,4 +330,30 @@ async def disconnect_telegram(
         "integration_id": integration.id,
         "organization_id": current_user.organization_id,
         "message": result.get("description", "Telegram disconnected"),
+    }
+
+@router.post("/conversations/{conversation_id}/handover-end")
+async def end_conversation_handover(
+    conversation_id: int,
+    current_user: User = Depends(get_current_user),
+):
+    """Resume AI responses after a human takeover.
+
+    Sets the conversation's handler back to "ai" so subsequent
+    Telegram messages are processed by the Gemini agentic engine.
+    """
+    from app.integrations.telegram.service import end_human_handover
+    from app.models.conversation import Conversation
+
+    conversation = await end_human_handover(conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if conversation.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=403, detail="Not allowed")
+
+    return {
+        "conversation_id": conversation.id,
+        "current_handler": conversation.current_handler,
+        "status": conversation.status,
+        "resumed": True,
     }

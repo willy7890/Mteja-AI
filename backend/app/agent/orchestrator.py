@@ -2,7 +2,7 @@
 Agent orchestrator for Mteja-AI.
 
 The orchestrator is a genuine reasoning loop over the configured LLM
-provider with real tool/function calling:
+provider (Gemini by default) with real tool/function calling:
 
   1. Understand the user request (business objective).
   2. Retrieve relevant business information via organisation-scoped tools.
@@ -22,17 +22,28 @@ import logging
 from typing import Any, Optional
 from datetime import datetime, timezone
 
-from langchain_core.messages import (
-    AIMessage,
-    HumanMessage,
-    SystemMessage,
-    ToolMessage,
-)
-from langchain_openai import ChatOpenAI
-
 from app.agent.memory import MemoryManager
-from app.agent.provider import get_chat_model, get_provider
+from app.agent.provider import (
+    ChatMessage,
+    ChatResponse,
+    GeminiProvider,
+    OpenAIProvider,
+    get_chat_model,
+    get_provider,
+)
 from app.agent.registry import ToolRegistry
+from app.agent.tools.business import (
+    CheckProductAvailability,
+    CreateFollowUpTask,
+    EscalateToHuman,
+    GetBusinessDeliveryInfo,
+    GetBusinessPaymentInfo,
+    GetBusinessProfile,
+    GetBusinessWorkingHours,
+    GetLowStockProducts,
+    SearchCustomer,
+    SearchProducts,
+)
 from app.agent.tools.customers import GetCustomerInformation
 from app.agent.tools.inventory import (
     AnalyzeStock,
@@ -62,16 +73,25 @@ BUSINESS CONTEXT
 
 AVAILABLE TOOLS
 You have real, read-only and write tools backed by the merchant's database:
-- get_inventory: list all products with stock, buying/selling prices and limits.
+- get_business_profile: merchant's business details (name, category, description, location).
+- get_business_working_hours: the merchant's configured working hours.
+- get_business_delivery_info: delivery coverage areas and fees.
+- get_business_payment_info: configured payment methods (e.g. Lipa Namba, Till Number).
+- search_products: search the product catalogue by name or keyword.
 - get_product_details: full details for one product by id.
-- analyze_stock: inventory health (total value, low stock, out of stock, overstock, expiring soon).
+- check_product_availability: whether a product is in stock and how many units.
+- get_inventory_summary: total products, units, inventory value, low-stock count.
+- get_low_stock_products: products below their minimum stock threshold.
 - get_product_profitability: margin and profit per unit for a product.
 - calculate_discount: validate a requested discount % against price limits (read-only).
 - recommend_product_price: recommend a selling price with an explanation.
-- update_product_price: PROPOSE a price change. This is HIGH IMPACT - it creates a pending approval action; the price is NOT applied until the merchant approves.
+- update_product_price: PROPOSE a price change. HIGH IMPACT - creates a pending approval action; NOT applied until the merchant approves.
 - create_stock_alert: record a low-stock/expiry/out-of-stock alert.
-- get_customer_information: look up a customer by id or phone.
+- search_customer: look up a customer by name or phone.
+- get_customer_information: full details for one customer by id.
 - get_business_summary: high-level business overview.
+- create_follow_up_task: log a follow-up task for the merchant.
+- escalate_to_human: escalate the conversation to a human agent.
 
 HOW TO OPERATE
 1. Understand the merchant's objective. If it is unclear, ask ONE clarifying question instead of guessing.
@@ -84,7 +104,7 @@ HOW TO OPERATE
 
 RESPONSE STYLE
 - Concise, warm, professional. Match the merchant's language.
-- If you cannot answer because the LLM provider is not configured, say so honestly and suggest the merchant configure OPENAI_API_KEY.
+- If you cannot answer because the LLM provider is not configured, say so honestly and suggest the merchant configure GEMINI_API_KEY.
 """
 
 
@@ -105,6 +125,16 @@ class AgentOrchestrator:
             CreateStockAlert(),
             GetCustomerInformation(),
             GetBusinessSummary(),
+            GetBusinessProfile(),
+            GetBusinessWorkingHours(),
+            GetBusinessDeliveryInfo(),
+            GetBusinessPaymentInfo(),
+            SearchProducts(),
+            CheckProductAvailability(),
+            GetLowStockProducts(),
+            SearchCustomer(),
+            CreateFollowUpTask(),
+            EscalateToHuman(),
         ])
 
     # ---------------------------------------------------------------- #
@@ -123,23 +153,23 @@ class AgentOrchestrator:
         prefs = await memory.merchant_preferences()
         org_name = prefs.get("name") or f"Organisation {org_id}"
 
-        provider = get_provider("openai")
+        provider = get_provider()
         health = await provider.health_check()
         if not health.get("configured") or not health.get("reachable"):
             return {
                 "ok": False,
                 "error": "llm_not_configured",
                 "reply": (
-                    "Samahani, huduma ya AI haijainuliwa au haipasui kwanini OPENAI_API_KEY haipo na si sahihi. "
-                    "Tafadhali weka OPENAI_API_KEY sahihi katika mazingira ya backend ili nikuze kama msaidizi wako wa biashara. "
-                    "(Sorry, the AI service is not configured - a valid OPENAI_API_KEY is required.)"
+                    "Samahani, huduma ya AI haijainuliwa au haipasui kwanini GEMINI_API_KEY haipo na si sahihi. "
+                    "Tafadhali weka GEMINI_API_KEY sahihi katika mazingira ya backend ili nikuze kama msaidizi wako wa biashara. "
+                    "(Sorry, the AI service is not configured - a valid GEMINI_API_KEY is required.)"
                 ),
                 "health": health,
                 "escalate": False,
             }
 
-        llm = provider.chat_model()
-        if llm is None:
+        model = provider.chat_model()
+        if model is None:
             return {
                 "ok": False,
                 "error": "llm_not_configured",
@@ -151,26 +181,32 @@ class AgentOrchestrator:
                 "escalate": False,
             }
 
+        # Build provider-agnostic messages.
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(org_name=org_name, org_id=org_id)
-        messages: list = [SystemMessage(content=system_prompt)]
+        messages: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
         for turn in history:
-            if turn["role"] == "user":
-                messages.append(HumanMessage(content=turn["content"]))
-            else:
-                messages.append(AIMessage(content=turn["content"]))
-        messages.append(HumanMessage(content=message))
+            role = "assistant" if turn["role"] == "assistant" else "user"
+            messages.append(ChatMessage(role=role, content=turn["content"]))
+        messages.append(ChatMessage(role="user", content=message))
 
-        bound_llm = llm.bind_tools(self.registry.openai_tools())
+        # Bind tools using the active provider's descriptor format.
+        provider_instance = get_provider()
+        if isinstance(provider_instance, GeminiProvider):
+            bound_tools = self.registry.gemini_tools()
+        else:
+            bound_tools = self.registry.openai_tools()
+        model.bind_tools(bound_tools)
+
         iterations = 0
         tool_results_summary: list[dict] = []
 
         try:
             while iterations < MAX_ITERATIONS:
                 iterations += 1
-                response = await bound_llm.ainvoke(messages)
+                response: ChatResponse = await model.ainvoke(messages)
 
                 # No tool calls: the LLM is giving its final answer.
-                if not getattr(response, "tool_calls", None):
+                if not response.tool_calls:
                     return {
                         "ok": True,
                         "reply": response.content or "",
@@ -184,7 +220,11 @@ class AgentOrchestrator:
                     }
 
                 # Execute requested tool calls and feed results back.
-                messages.append(response)
+                messages.append(ChatMessage(
+                    role="assistant",
+                    content=response.content or "",
+                    tool_calls=response.tool_calls,
+                ))
                 for tool_call in response.tool_calls:
                     name = tool_call.get("name")
                     args = dict(tool_call.get("args") or {})
@@ -196,18 +236,17 @@ class AgentOrchestrator:
                     )
                     summary = result.to_dict()
                     tool_results_summary.append(summary)
-                    messages.append(
-                        ToolMessage(
-                            tool_call_id=tool_call.get("id", ""),
-                            content=self._format_tool_message(name, summary),
-                        )
-                    )
+                    messages.append(ChatMessage(
+                        role="tool",
+                        content=self._format_tool_message(name, summary),
+                        tool_call_id=tool_call.get("id", ""),
+                    ))
 
                 # If a high-impact/write tool produced a pending approval,
                 # surface it to the merchant (do not auto-apply).
                 pending = [r for r in tool_results_summary if r.get("requires_approval")]
                 if pending:
-                    final = await bound_llm.ainvoke(messages)
+                    final = await model.ainvoke(messages)
                     return {
                         "ok": True,
                         "reply": final.content or "",
@@ -226,7 +265,6 @@ class AgentOrchestrator:
                 "error": "provider_error",
                 "reply": (
                     "Samahani, mfumo wa AI umepitia changamoto na haikuweza kutunga maombi yako. "
-                    f"({exc}) "
                     "(Sorry, the AI service encountered an error and could not complete your request.)"
                 ),
                 "tool_results": tool_results_summary,
@@ -235,7 +273,7 @@ class AgentOrchestrator:
             }
 
         # Exceeded iteration limit: return what we have honestly.
-        final = await bound_llm.ainvoke(messages)
+        final = await model.ainvoke(messages)
         return {
             "ok": True,
             "reply": final.content or (

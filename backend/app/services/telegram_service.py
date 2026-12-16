@@ -21,7 +21,6 @@ from app.models.telegram import TelegramLink, TelegramSession
 from app.models.user import User
 from app.core.security import hash_password, verify_password
 from app.models.organization import Organization
-from app.services.agent_service import generate_agent_reply
 
 
 logger = logging.getLogger(__name__)
@@ -316,32 +315,22 @@ async def handle_message(
                 update,
             )
 
-            user_message = Message(
+            # Route through the shared Agentic AI engine
+            # (app.agent.service.AgentService) so the Telegram
+            # channel behaves exactly like the Live AI Simulator.
+            from app.agent.service import AgentService
+
+            agent_service = AgentService()
+            result = await agent_service.chat(
+                org_id=link.user.organization_id,
+                user_id=link.user.id,
                 conversation_id=conversation.id,
-                sender_type="customer",
-                sender_name=(
-                    update.effective_user.full_name
-                    if update.effective_user
-                    else "Telegram customer"
-                ),
-                content=text,
+                message=text,
+                channel="telegram",
             )
-
-            db.add(user_message)
-            await db.flush()
-
-            reply_text = await generate_agent_reply(text)
-
-            db.add(
-                Message(
-                    conversation_id=conversation.id,
-                    sender_type="agent",
-                    sender_name="mteja-ai",
-                    content=reply_text,
-                )
+            reply_text = result.get("reply") or (
+                "Samahani, mfumo wa AI haikapati kujibu sasa."
             )
-
-            await db.commit()
 
             await update.message.reply_text(reply_text)
             return

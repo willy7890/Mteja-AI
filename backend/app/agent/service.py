@@ -37,6 +37,7 @@ class AgentService:
         user_id: int,
         conversation_id: Optional[int],
         message: str,
+        channel: str = "web",
     ) -> dict:
         if not message or not message.strip():
             return {"ok": False, "error": "message is required", "reply": ""}
@@ -67,7 +68,7 @@ class AgentService:
                     sender_type=SenderType.CUSTOMER.value,
                     sender_name=user.full_name or f"User {user_id}",
                     direction="inbound",
-                    channel="web",
+                    channel=channel,
                 )
                 db.add(user_msg)
                 await db.flush()
@@ -80,18 +81,20 @@ class AgentService:
                 message=message.strip(),
             )
 
-            # Persist the assistant reply.
+            # Persist the user message (always) and the assistant
+            # reply (when available).
             reply = result.get("reply", "")
-            if conversation is not None and reply:
-                ai_msg = Message(
-                    conversation_id=conversation.id,
-                    content=reply,
-                    sender_type=SenderType.AI.value,
-                    sender_name="Mteja AI",
-                    direction="outbound",
-                    channel="web",
-                )
-                db.add(ai_msg)
+            if conversation is not None:
+                if reply:
+                    ai_msg = Message(
+                        conversation_id=conversation.id,
+                        content=reply,
+                        sender_type=SenderType.AI.value,
+                        sender_name="Mteja AI",
+                        direction="outbound",
+                        channel=channel,
+                    )
+                    db.add(ai_msg)
                 await db.commit()
 
             result["conversation_id"] = conversation.id if conversation else None

@@ -41,6 +41,14 @@ class ToolRegistry:
     def tools_by_permission(self, permission: ToolPermission) -> list[BaseTool]:
         return [t for t in self._tools.values() if t.permission == permission]
 
+    def openai_tools(self) -> list[dict]:
+        """Return OpenAI function-calling descriptors for every tool."""
+        return [tool.openai_tool() for tool in self._tools.values()]
+
+    def gemini_tools(self) -> list[dict]:
+        """Return Gemini function-calling descriptors for every tool."""
+        return [tool.gemini_tool() for tool in self._tools.values()]
+
     async def execute(
         self,
         name: str,

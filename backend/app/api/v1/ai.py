@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.agent.provider import get_provider
@@ -207,11 +208,11 @@ async def list_models():
     is not configured or unreachable, an empty model list and an honest
     health status are returned.
     """
-    provider = get_provider("openai")
+    provider = get_provider()
     models = await provider.list_models()
     health = await provider.health_check()
     return {
-        "provider": "openai",
+        "provider": getattr(settings, "AI_PROVIDER", "gemini"),
         "models": models,
         "health": health,
     }

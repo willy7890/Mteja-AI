@@ -415,17 +415,17 @@ async def v1_models():
     """Provider-specific model discovery.
 
     Returns real models reported by the configured LLM provider
-    (OpenAI /v1/models). Never a hardcoded or fake list. If the provider
+    (Gemini by default). Never a hardcoded or fake list. If the provider
     is not configured or unreachable, an empty model list and an honest
     health status are returned. This resolves the historic
     ``GET /v1/models`` 404.
     """
-    provider = get_provider("openai")
+    provider = get_provider()
     models = await provider.list_models()
     health = await provider.health_check()
     return {
         "object": "list",
-        "provider": "openai",
+        "provider": getattr(settings, "AI_PROVIDER", "gemini"),
         "data": models,
         "health": health,
     }

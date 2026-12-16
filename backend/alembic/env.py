@@ -32,6 +32,7 @@ from app.models import (  # noqa: F401
     stock_action,
     subscription_plan,
     telegram,
+    telegram_update,
     training_data,
     user,
     user_subscription,

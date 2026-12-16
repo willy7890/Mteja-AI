@@ -39,7 +39,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_MESSAGE_SEND: int = 60
     RATE_LIMIT_ORG_CEILING: int = 300
 
-    # OpenAI & AI Configuration
+    # AI Provider Selection
+    AI_PROVIDER: str = "gemini"  # gemini | openai
+
+    # Google Gemini Configuration (primary provider)
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta"
+
+    # OpenAI & AI Configuration (optional fallback provider)
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     VOICE_TRANSCRIPTION_MODEL: str = "whisper-1"

@@ -115,6 +115,26 @@ class BaseTool(ABC):
         }
 
     # ------------------------------------------------------------------ #
+    # Gemini function-calling descriptor
+    # ------------------------------------------------------------------ #
+    def gemini_tool(self) -> dict:
+        schema = self.input_schema.model_json_schema()
+        props = dict(schema.get("properties", {}))
+        for forbidden in ("org_id", "user_id", "idempotency_key"):
+            props.pop(forbidden, None)
+        required = [k for k in schema.get("required", []) if k in props]
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": required,
+                "additionalProperties": False,
+            },
+        }
+
+    # ------------------------------------------------------------------ #
     # Execution entry point (implemented by subclasses)
     # ------------------------------------------------------------------ #
     @abstractmethod
