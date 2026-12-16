@@ -22,6 +22,7 @@ import NotificationsPage from './Pages/NotificationPage';
 import ProfilePage from './Pages/ProfilePage';
 import AdminPage from './Pages/AdminPage';
 import StockPage from './Pages/StockPage';
+import { LanguageProvider } from './i18n/LanguageContext';
 
 const defaultTeamMembers = [
   {
@@ -124,6 +125,7 @@ function App() {
   const t = dark ? themes.dark : themes.light;
 
   return (
+    <LanguageProvider>
     <BrowserRouter>
       <Routes>
         {/* Public marketing site — Navbar/Footer live inside PublicLayout,
@@ -157,6 +159,7 @@ function App() {
         </Route>
       </Routes>
     </BrowserRouter>
+    </LanguageProvider>
   );
 }
 

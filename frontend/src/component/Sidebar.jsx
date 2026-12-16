@@ -13,6 +13,7 @@ import {
   FaPhone,
 } from 'react-icons/fa6';
 import BrandLogo from './BrandLogo';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const Sidebar = ({
   t,
@@ -28,28 +29,29 @@ export const Sidebar = ({
 }) => {
   const current = currentPage || activePage || "dashboard";
   const profileAvatar = user?.avatar_url || localStorage.getItem('mteja_profile_avatar');
+  const { tr } = useLanguage();
 
   const mainNavItems = [
-    { id: "dashboard", label: "Overview", icon: LayoutDashboard },
-    { id: "inbox", label: "Inbox", icon: Inbox, badge: unreadInboxCount > 0 ? unreadInboxCount : undefined },
-    { id: "customers", label: "Customers", icon: Users },
-    { id: "stock", label: "Stock", icon: Package },
-    { id: "ai-agent", label: "AI Agent", icon: Bot, badge: "Active" },
-    { id: "automations", label: "Automations", icon: Zap },
-    { id: "analytics", label: "Analytics", icon: BarChart3 },
+    { id: "dashboard", label: tr('sidebar.overview'), icon: LayoutDashboard },
+    { id: "inbox", label: tr('sidebar.inbox'), icon: Inbox, badge: unreadInboxCount > 0 ? unreadInboxCount : undefined },
+    { id: "customers", label: tr('sidebar.customers'), icon: Users },
+    { id: "stock", label: tr('sidebar.stock'), icon: Package },
+    { id: "ai-agent", label: tr('sidebar.aiAgent'), icon: Bot, badge: tr('sidebar.active') },
+    { id: "automations", label: tr('sidebar.automations'), icon: Zap },
+    { id: "analytics", label: tr('sidebar.analytics'), icon: BarChart3 },
   ];
   if (user?.is_superuser) {
-    mainNavItems.push({ id: "admin", label: "Admin", icon: ShieldCheck });
+    mainNavItems.push({ id: "admin", label: tr('sidebar.admin'), icon: ShieldCheck });
   }
   const channelItems = [
-    { channel: "whatsapp", label: "WhatsApp", icon: FaWhatsapp, count: "Active" },
-    { channel: "telegram", label: "Telegram", icon: FaTelegram, count: "Active" },
-    { channel: "tiktok", label: "TikTok", icon: FaTiktok, count: "New" },
-    { channel: "instagram", label: "Instagram", icon: FaInstagram, count: "1 new" },
-    { channel: "facebook", label: "Facebook", icon: FaFacebookF, count: "New" },
-    { channel: "email", label: "Email", icon: FaEnvelope, count: "Synced" },
-    { channel: "sms", label: "Normal SMS", icon: FaCommentSms, count: "New" },
-    { channel: "call", label: "Calls & Voice", icon: FaPhone, count: "1 voice" },
+    { channel: "whatsapp", label: "WhatsApp", icon: FaWhatsapp, count: tr('sidebar.active') },
+    { channel: "telegram", label: "Telegram", icon: FaTelegram, count: tr('sidebar.active') },
+    { channel: "tiktok", label: "TikTok", icon: FaTiktok, count: tr('sidebar.new') },
+    { channel: "instagram", label: "Instagram", icon: FaInstagram, count: tr('sidebar.oneNew') },
+    { channel: "facebook", label: "Facebook", icon: FaFacebookF, count: tr('sidebar.new') },
+    { channel: "email", label: "Email", icon: FaEnvelope, count: tr('sidebar.synced') },
+    { channel: "sms", label: tr('sidebar.normalSms'), icon: FaCommentSms, count: tr('sidebar.new') },
+    { channel: "call", label: tr('sidebar.callsVoice'), icon: FaPhone, count: tr('sidebar.oneVoice') },
   ];
 
   const handleChannelClick = (channel) => {
@@ -127,9 +129,9 @@ export const Sidebar = ({
 
           <div className="mt-8">
             <div className="flex items-center justify-between px-3 mb-2">
-              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: t.muted }}>Channels</span>
+              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: t.muted }}>{tr('sidebar.channels')}</span>
               <button onClick={() => handleItemNavigate("channels")} className="text-[10px] font-bold uppercase tracking-wider hover:underline" style={{ color: t.accent }}>
-                Manage
+                {tr('sidebar.manage')}
               </button>
             </div>
             <div className="space-y-1">
@@ -162,13 +164,13 @@ export const Sidebar = ({
 
           <div className="mt-6">
             <div className="px-3 mb-2">
-              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: t.muted }}>Management</span>
+              <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: t.muted }}>{tr('sidebar.management')}</span>
             </div>
             <div className="space-y-1">
               {[
-                { id: 'team', label: 'Team', Icon: UserCheck },
-                { id: 'billing', label: 'Billing & Usage', Icon: CreditCard },
-                { id: 'settings', label: 'Settings', Icon: Settings },
+                { id: 'team', label: tr('sidebar.team'), Icon: UserCheck },
+                { id: 'billing', label: tr('sidebar.billingUsage'), Icon: CreditCard },
+                { id: 'settings', label: tr('sidebar.settings'), Icon: Settings },
               ].map(({ id, label, Icon }) => {
                 const isActive = current === id;
                 return (
@@ -202,7 +204,7 @@ export const Sidebar = ({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold truncate" style={{ color: t.text }}>
-                {user?.full_name || 'Loading…'}
+                {user?.full_name || tr('header.loading')}
               </div>
               <div className="text-[11px] truncate" style={{ color: t.muted }}>
                 {user?.email || ''}
