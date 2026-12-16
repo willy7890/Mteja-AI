@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock, Loader2 } from 'lucide-react';
 import { API_BASE_URL, apiPost, apiPostForm } from '../api/Client';
+import BrandLogo from '../component/BrandLogo';
 
 function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -189,6 +190,9 @@ function LoginPage({ t }) {
   return (
     <div className="min-h-[100dvh] pt-[calc(4.3125rem+env(safe-area-inset-top))] sm:pt-[calc(4.8125rem+env(safe-area-inset-top))] flex items-center justify-center px-4 sm:px-6 py-6 sm:py-12">
       <div className="w-full max-w-sm">
+        <div className="mb-6">
+          <BrandLogo size={40} wordmarkColor={t.text} accentColor={t.accent} />
+        </div>
         <h1 className="text-2xl font-semibold tracking-tight mb-2" style={{ color: t.text }}>
           Welcome back
         </h1>

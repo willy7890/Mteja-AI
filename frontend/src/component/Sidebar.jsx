@@ -12,6 +12,7 @@ import {
   FaCommentSms,
   FaPhone,
 } from 'react-icons/fa6';
+import BrandLogo from './BrandLogo';
 
 export const Sidebar = ({
   t,
@@ -78,7 +79,7 @@ export const Sidebar = ({
         <div className="p-6 pb-2">
           <div className="flex items-center justify-between mb-6">
             <button onClick={() => handleItemNavigate("dashboard")} className="flex items-center gap-2.5 text-left" title="MtejaAI Dashboard">
-              <img src="/signi-ai.png" alt="Signi AI" className="h-9 w-auto max-w-[150px] object-contain" />
+              <BrandLogo size={34} wordmarkColor={t.text} accentColor={t.accent} />
             </button>
 
             {onCloseMobile && (

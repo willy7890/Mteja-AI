@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
+import BrandLogo from './BrandLogo';
 
 function NavPill({ href, children, t, dark, onClick }) {
   const ref = useRef(null);
@@ -84,8 +85,8 @@ function Navbar({ t, dark, setDark }) {
       style={{ background: t.bg, borderColor: t.border, paddingTop: 'env(safe-area-inset-top)' }}
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex justify-between items-center min-h-14 sm:min-h-16">
-        <Link to="/" onClick={() => setIsOpen(false)} className="text-lg font-semibold" style={{ color: t.text }}>
-          Mteja<span style={{ color: t.accent }}>AI</span>
+        <Link to="/" onClick={() => setIsOpen(false)} className="flex items-center" aria-label="MtejaAI home">
+          <BrandLogo size={34} wordmarkColor={t.text} accentColor={t.accent} />
         </Link>
 
         <div className="hidden md:flex items-center gap-3 text-sm">

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import ScrollReveal from "./ScrollReveal";
+import BrandLogo from "./BrandLogo";
 
 
 const columns = [
@@ -39,9 +40,7 @@ function Footer({ t }) {
       <ScrollReveal y={16}>
         <div className="max-w-6xl mx-auto grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 sm:gap-10">
           <div>
-            <span className="text-lg font-semibold" style={{ color: t.text }}>
-              Mteja<span style={{ color: t.accent }}>AI</span>
-            </span>
+            <BrandLogo size={34} wordmarkColor={t.text} accentColor={t.accent} />
             <p className="mt-3 text-sm max-w-[220px]" style={{ color: t.muted }}>
               Every customer message, answered across every channel you use.
             </p>
