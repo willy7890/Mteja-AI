@@ -167,6 +167,12 @@ def test_process_update_persists_and_dedups(monkeypatch):
         "app.integrations.telegram.service.TelegramApiClient.send_message", fake_send
     )
 
+    async def fake_chat(self, **kwargs):
+        # Keep the test deterministic and independent of live Gemini quota.
+        return {"ok": True, "reply": "Habari, tunatoa delivery Kinondoni."}
+
+    monkeypatch.setattr(service.AgentService, "chat", fake_chat)
+
     data = {
         "update_id": update_id,
         "message": {
@@ -209,8 +215,9 @@ def test_process_update_persists_and_dedups(monkeypatch):
 
     assert len(calls) == 1
     assert calls[0][0] == chat_id
-    # Without a Gemini key the engine must report the honest config error.
-    assert "GEMINI_API_KEY" in calls[0][1]
+    # The reply comes from the shared AgentService path (mocked here so the
+    # test does not consume live Gemini quota).
+    assert calls[0][1] == "Habari, tunatoa delivery Kinondoni."
 
     # Cleanup test rows (update + messages created for this test)
     async def cleanup():
