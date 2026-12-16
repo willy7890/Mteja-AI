@@ -225,3 +225,93 @@ def test_process_update_persists_and_dedups(monkeypatch):
             await conn.close()
 
     asyncio.run(cleanup())
+
+
+# --------------------------------------------------------------------------- #
+# End-to-end webhook -> shared agent (external calls mocked)
+# --------------------------------------------------------------------------- #
+def test_webhook_photo_routes_through_shared_agent(monkeypatch):
+    """A real-shaped Telegram photo update must reach AgentService.chat with
+    the attachment and return a real reply through the Bot API send path.
+
+    Only external/network and DB-lookup boundaries are mocked; the webhook,
+    dedupe, media extraction and shared-engine routing are exercised.
+    """
+    from types import SimpleNamespace
+
+    from app.integrations.telegram import webhook as webhook_module
+
+    integration = SimpleNamespace(id=4242, organization_id=77)
+    seen: dict = {}
+    sent: list[tuple[str, str]] = []
+
+    async def fake_find(secret):
+        assert secret == "unit-test-secret"
+        return integration
+
+    async def fake_record_update(db, update_id):
+        return True
+
+    async def fake_link(integration_arg, chat_id, sender_name="Telegram Customer"):
+        assert integration_arg is integration
+        assert chat_id == "555000111"
+        return None, None
+
+    async def fake_chat(self, **kwargs):
+        seen.update(kwargs)
+        return {"ok": True, "reply": "Nimeona picha. Niambie unachotaka niangalie."}
+
+    async def fake_get_file(self, file_id):
+        assert file_id == "test-photo-file-id"
+        return {"file_path": "photos/test.jpg"}
+
+    async def fake_download(self, file_path):
+        assert file_path == "photos/test.jpg"
+        return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00"
+
+    async def fake_send(self, chat_id, text):
+        sent.append((chat_id, text))
+        return {"sent": True}
+
+    monkeypatch.setattr(webhook_module, "find_integration_by_webhook_secret", fake_find)
+    monkeypatch.setattr(service, "_record_update", fake_record_update)
+    monkeypatch.setattr(service, "find_integration_link", fake_link)
+    monkeypatch.setattr(service, "detect_escalation", lambda text: None)
+    monkeypatch.setattr(service, "_get_token", lambda integration_arg: "unit-test-token")
+    monkeypatch.setattr(service.AgentService, "chat", fake_chat)
+    monkeypatch.setattr(service.TelegramApiClient, "get_file", fake_get_file)
+    monkeypatch.setattr(service.TelegramApiClient, "download_file", fake_download)
+    monkeypatch.setattr(service.TelegramApiClient, "send_message", fake_send)
+
+    update = {
+        "update_id": 900001,
+        "message": {
+            "message_id": 17,
+            "date": 1700000000,
+            "chat": {"id": 555000111, "type": "private"},
+            "from": {"id": 555000111, "first_name": "Test", "is_bot": False},
+            "caption": "Tafadhali angalia picha hii",
+            "photo": [
+                {"file_id": "small", "file_size": 100},
+                {"file_id": "test-photo-file-id", "file_size": 200},
+            ],
+        },
+    }
+
+    client = _make_client()
+    resp = client.post(
+        "/telegram/webhook",
+        json=update,
+        headers={"x-telegram-bot-api-secret-token": "unit-test-secret"},
+    )
+
+    assert resp.status_code == 200
+    assert seen["org_id"] == 77
+    assert seen["message"] == "Tafadhali angalia picha hii"
+    assert seen["channel"] == "telegram"
+    assert seen["trusted_channel"] is True
+    assert len(seen["attachments"]) == 1
+    assert seen["attachments"][0]["mime_type"] == "image/jpeg"
+    assert sent == [
+        ("555000111", "Nimeona picha. Niambie unachotaka niangalie.")
+    ]

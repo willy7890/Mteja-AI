@@ -54,8 +54,11 @@ class AgentService:
         sender_name: Optional[str] = None,
         sender_type: str = "customer",
         trusted_channel: bool = False,
+        attachments: Optional[list[dict]] = None,
     ) -> dict:
-        if not message or not message.strip():
+        message = (message or "").strip()
+        media = attachments or []
+        if not message and not media:
             return {"ok": False, "error": "message is required", "reply": ""}
 
         async with AsyncSessionLocal() as db:
@@ -80,18 +83,20 @@ class AgentService:
                     }
                 history = await self._load_history(db, conversation.id)
 
-            # Persist the inbound message.
+            # Persist the inbound message. Media-only turns still get a
+            # short, honest record so the conversation history is complete.
+            stored_text = message or self._attachment_summary(media)
             if conversation is not None:
                 inbound_sender_name = sender_name or (user.full_name if user else None) or "Customer"
                 inbound_sender_type = sender_type or SenderType.CUSTOMER.value
                 user_msg = Message(
                     conversation_id=conversation.id,
-                    content=message.strip(),
+                    content=stored_text,
                     sender_type=inbound_sender_type,
                     sender_name=inbound_sender_name,
                     direction="inbound",
                     channel=channel,
-                    **_language_fields(message.strip()),
+                    **_language_fields(stored_text),
                 )
                 db.add(user_msg)
                 await db.flush()
@@ -101,7 +106,8 @@ class AgentService:
                 org_id=org_id,
                 user_id=user_id,
                 conversation_id=conversation.id if conversation else None,
-                message=message.strip(),
+                message=message,
+                attachments=media,
             )
 
             reply = result.get("reply", "")
@@ -126,6 +132,17 @@ class AgentService:
     # ---------------------------------------------------------------- #
     # Helpers
     # ---------------------------------------------------------------- #
+    @staticmethod
+    def _attachment_summary(attachments: list[dict]) -> str:
+        labels = []
+        for item in attachments:
+            label = str(item.get("mime_type") or "media")
+            filename = item.get("filename")
+            if filename:
+                label = f"{label} ({filename})"
+            labels.append(label)
+        return "[Attached media: " + ", ".join(labels) + "]"
+
     async def _get_user(self, db: AsyncSession, user_id: int) -> Optional[User]:
         result = await db.execute(select(User).where(User.id == user_id))
         return result.scalar_one_or_none()

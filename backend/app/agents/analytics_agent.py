@@ -1,57 +1,57 @@
-# analytics_agent for MTEJA AI agentic system
-# Specialized agent logic, tool selection, and controlled execution
-import os
-from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+"""Specialized analytics agent helpers using the configured LLM provider."""
+
+from app.agent.provider import ChatMessage, get_chat_model
 
 
 def get_llm():
-  """Initialize the chat model for analytics"""
-  api_key = os.getenv("OPENAI_API_KEY")
-  if not api_key:
-    return None
-  return ChatOpenAI(model="gpt-4o", temperature=0.1)
+    """Return the configured provider chat model (Gemini by default)."""
+    try:
+        return get_chat_model()
+    except Exception:
+        return None
+
+
+async def _classify(system_prompt: str, content: str, fallback: str = "neutral") -> str:
+    llm = get_llm()
+    if not llm:
+        return fallback
+    try:
+        response = await llm.ainvoke([
+            ChatMessage(role="system", content=system_prompt),
+            ChatMessage(role="user", content=content),
+        ])
+        return (response.content or "").strip().lower() or fallback
+    except Exception:
+        return fallback
 
 
 async def analyze_customer_sentiment(message_content: str) -> str:
-  """Analyze customer message sentiment and intent for analytics logging."""
-  llm = get_llm()
-  if not llm:
-    return "neutral"
-
-  system_prompt = (
-      "You are an analytics assistant for MtejaAI. Analyze the incoming"
-      " customer message and classify its sentiment into exactly one of these"
-      " categories: 'positive', 'neutral', 'negative', or 'urgent_escalation'."
-      " Return ONLY the category name."
-  )
-
-  messages = [
-      SystemMessage(content=system_prompt),
-      HumanMessage(content=message_content),
-  ]
-
-  response = await llm.ainvoke(messages)
-  return response.content.strip().lower()
+    """Classify sentiment into exactly one of the supported categories."""
+    system_prompt = (
+        "You are an analytics assistant for MtejaAI. Analyze the incoming"
+        " customer message and classify its sentiment into exactly one of these"
+        " categories: 'positive', 'neutral', 'negative', or 'urgent_escalation'."
+        " Return ONLY the category name."
+    )
+    result = await _classify(system_prompt, message_content)
+    allowed = {"positive", "neutral", "negative", "urgent_escalation"}
+    return result if result in allowed else "neutral"
 
 
 async def generate_business_insight(conversation_summary: str) -> str:
-  """Generate business insights based on recent customer conversations and trends."""
-  llm = get_llm()
-  if not llm:
-    return "Analytics unavailable: Missing OpenAI API Key."
-
-  system_prompt = (
-      "You are a business intelligence assistant for MtejaAI in Tanzania."
-      " Review the provided conversation summaries and synthesize 3 key"
-      " operational insights or recurring customer pain points to help staff"
-      " improve service."
-  )
-
-  messages = [
-      SystemMessage(content=system_prompt),
-      HumanMessage(content=conversation_summary),
-  ]
-
-  response = await llm.ainvoke(messages)
-  return response.content
+    """Generate a business insight from a conversation summary."""
+    system_prompt = (
+        "You are a business analyst for MtejaAI. Produce one concise, actionable"
+        " operational insight from the conversation summary. Use only facts present."
+    )
+    try:
+        llm = get_llm()
+        if not llm:
+            return "Uchambuzi wa AI haujasanidiwa kwa sasa."
+        response = await llm.ainvoke([
+            ChatMessage(role="system", content=system_prompt),
+            ChatMessage(role="user", content=conversation_summary),
+        ])
+        return (response.content or "").strip() or "Hakuna ufahamu unaopatikana kwa sasa."
+    except Exception:
+        return "Uchambuzi wa AI haukufanikiwa kwa sasa."

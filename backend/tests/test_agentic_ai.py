@@ -143,10 +143,11 @@ async def _cleanup_stock(conn, org_id):
 # =========================================================================== #
 # PHASE 2: Gemini provider initialization
 # =========================================================================== #
-def test_gemini_provider_not_configured_when_key_missing():
+def test_gemini_provider_not_configured_when_key_missing(monkeypatch):
     """GeminiProvider should not crash when GEMINI_API_KEY is missing."""
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     provider = GeminiProvider()
-    # Without env var, api_key is empty
     assert provider.api_key == ""
     model = provider.chat_model()
     assert model is None, "Should return None when no API key"
@@ -169,7 +170,9 @@ def test_get_provider_unknown_raises():
 
 
 @pytest.mark.asyncio
-async def test_gemini_health_check_not_configured():
+async def test_gemini_health_check_not_configured(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     provider = GeminiProvider()
     health = await provider.health_check()
     assert health["provider"] == "gemini"
@@ -178,7 +181,9 @@ async def test_gemini_health_check_not_configured():
 
 
 @pytest.mark.asyncio
-async def test_gemini_list_models_not_configured():
+async def test_gemini_list_models_not_configured(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     provider = GeminiProvider()
     models = await provider.list_models()
     assert models == []
@@ -497,7 +502,17 @@ async def test_escalate_to_human(event_loop):
 # PHASE 4: Orchestrator honest error when LLM not configured
 # =========================================================================== #
 @pytest.mark.asyncio
-async def test_orchestrator_llm_not_configured(event_loop):
+async def test_orchestrator_llm_not_configured(event_loop, monkeypatch):
+    # The provider registry is instantiated at import time; replace it with a
+    # deliberately unconfigured provider for this test.
+    _unconfigured = GeminiProvider()
+    _unconfigured.api_key = ""
+    monkeypatch.setitem(
+        __import__("app.agent.provider", fromlist=["_PROVIDERS"])._PROVIDERS,
+        "gemini",
+        _unconfigured,
+    )
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
     orch = AgentOrchestrator()
     result = await orch.run(org_id=1, user_id=1, conversation_id=None,
                             message="Nataka nipunguze bei ya bidhaa.")

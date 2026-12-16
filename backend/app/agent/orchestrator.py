@@ -70,6 +70,7 @@ BUSINESS CONTEXT
 - You operate ONLY within organisation id {org_id}. Never access or mention another organisation's data.
 - The merchant speaks Kiswahili and/or English. Reply in the same language the merchant uses (match Kiswahili, Sheng, code-switching, or English).
 - All monetary values are in Tanzanian Shillings (TZS).
+- Customers may attach photos or documents. Describe only what the attachment actually shows; never invent product names, prices, stock or order details from an image.
 
 AVAILABLE TOOLS
 You have real, read-only and write tools backed by the merchant's database:
@@ -147,6 +148,7 @@ class AgentOrchestrator:
         user_id: Optional[int],
         conversation_id: Optional[int],
         message: str,
+        attachments: Optional[list[dict]] = None,
     ) -> dict[str, Any]:
         memory = MemoryManager(org_id)
         history = await memory.conversation_messages(conversation_id) if conversation_id else []
@@ -187,7 +189,16 @@ class AgentOrchestrator:
         for turn in history:
             role = "assistant" if turn["role"] == "assistant" else "user"
             messages.append(ChatMessage(role=role, content=turn["content"]))
-        messages.append(ChatMessage(role="user", content=message))
+
+        media = attachments or []
+        user_content = message
+        if media and not isinstance(provider, GeminiProvider):
+            # Optional providers may not understand inline media; at least
+            # tell them what arrived instead of silently dropping it.
+            user_content = f"{user_content}\n[Attached media: {self._attachment_summary(media)}]".strip()
+        messages.append(
+            ChatMessage(role="user", content=user_content, attachments=media)
+        )
 
         # Bind tools using the active provider's descriptor format.
         if isinstance(provider, GeminiProvider):
@@ -291,6 +302,17 @@ class AgentOrchestrator:
             "iterations": iterations,
             "escalate": used_escalate_tool,
         }
+
+    @staticmethod
+    def _attachment_summary(attachments: list[dict]) -> str:
+        labels = []
+        for item in attachments:
+            label = str(item.get("mime_type") or "media")
+            filename = item.get("filename")
+            if filename:
+                label = f"{label} ({filename})"
+            labels.append(label)
+        return ", ".join(labels)
 
     @staticmethod
     def _format_tool_message(tool_name: str, summary: dict) -> str:

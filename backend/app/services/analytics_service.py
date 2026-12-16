@@ -5,9 +5,7 @@ from sqlalchemy import select, func
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.customer import Customer
-from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
-import os
+from app.agent.provider import ChatMessage, get_chat_model
 
 
 class AnalyticService:
@@ -64,25 +62,25 @@ class AnalyticService:
 
   @staticmethod
   async def generate_ai_insights(summary_text: str) -> str:
-    """Generate business intelligence insights using OpenAI."""
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-      return "OpenAI API Key not configured for generating insights."
+    """Generate business intelligence insights using the configured provider."""
+    llm = get_chat_model()
+    if not llm:
+      return "Huduma ya AI haijasanidiwa kwa sasa kwa ajili ya uchambuzi."
 
-    llm = ChatOpenAI(model="gpt-4o", temperature=0.2)
     system_prompt = (
         "You are an expert business analyst for MtejaAI. Review the provided"
         " customer support data summary and output 3 concise, actionable"
-        " operational insights to help improve student or customer support."
+        " operational insights to help improve customer support."
     )
 
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=summary_text),
-    ]
-
-    response = await llm.ainvoke(messages)
-    return response.content
+    try:
+      response = await llm.ainvoke([
+          ChatMessage(role="system", content=system_prompt),
+          ChatMessage(role="user", content=summary_text),
+      ])
+      return (response.content or "").strip()
+    except Exception:
+      return "Uchambuzi wa AI haukufanikiwa kwa sasa."
 
 
 analytic_service = AnalyticService()

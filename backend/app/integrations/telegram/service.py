@@ -45,6 +45,10 @@ logger = logging.getLogger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 
+# Keep media handling bounded: large files are acknowledged but not sent to
+# the LLM. 10 MB is below the Gemini inline-data limit for a single request.
+MAX_MEDIA_BYTES = 10 * 1024 * 1024
+
 
 class TelegramApiError(Exception):
     """Raised when a Telegram Bot API call fails."""
@@ -129,6 +133,27 @@ class TelegramApiClient:
                 "sendMessage", {"chat_id": str(chat_id), "text": chunk}
             )
         return {"sent": True, "chunks": len(chunks)}
+
+    async def get_file(self, file_id: str) -> dict:
+        """Resolve a Telegram file_id to a temporary download path."""
+        result = await self._request("getFile", {"file_id": file_id}, timeout=20.0)
+        if not isinstance(result, dict) or not result.get("file_path"):
+            raise TelegramApiError("Telegram did not return a file path")
+        return result
+
+    async def download_file(self, file_path: str) -> bytes:
+        """Download a Telegram file. Caller must enforce size limits."""
+        url = f"{TELEGRAM_API_BASE}/file/bot{self.token}/{file_path}"
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0),
+                follow_redirects=True,
+            ) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                return resp.content
+        except httpx.HTTPError as exc:
+            raise TelegramApiError(f"Telegram file download failed: {exc}") from exc
 
 
 # --------------------------------------------------------------------------- #
@@ -254,17 +279,63 @@ async def _send_system(chat_id: str, text: str, integration: Optional[ChannelInt
         logger.warning("Failed to send Telegram system message: %s", exc)
 
 
-async def _handle_non_text(chat_id: str, integration: Optional[ChannelIntegration] = None) -> None:
+def _extract_media(message: dict) -> Optional[dict]:
+    """Return normalised metadata for the first usable Telegram attachment."""
+    for kind in ("photo", "document", "audio", "voice", "video", "video_note", "animation", "sticker"):
+        item = message.get(kind)
+        if not item:
+            continue
+        if isinstance(item, list):
+            item = item[-1] if item else None
+        if not isinstance(item, dict):
+            continue
+        file_id = item.get("file_id")
+        if not file_id:
+            continue
+        if kind == "photo":
+            mime_type = "image/jpeg"
+        elif kind == "document":
+            mime_type = item.get("mime_type") or "application/octet-stream"
+        elif kind in ("voice", "audio"):
+            mime_type = item.get("mime_type") or ("audio/ogg" if kind == "voice" else "audio/mpeg")
+        else:
+            mime_type = item.get("mime_type") or f"{kind}/octet-stream"
+        try:
+            file_size = int(item.get("file_size") or 0)
+        except (TypeError, ValueError):
+            file_size = 0
+        return {
+            "kind": kind,
+            "file_id": str(file_id),
+            "file_size": file_size,
+            "mime_type": str(mime_type),
+            "filename": item.get("file_name"),
+            # Gemini reliably accepts images and PDFs as inline data.
+            "supported": str(mime_type).startswith("image/") or mime_type == "application/pdf",
+        }
+    return None
+
+
+async def _handle_non_text(
+    chat_id: str,
+    integration: Optional[ChannelIntegration] = None,
+    kind: Optional[str] = None,
+) -> None:
     token = _get_token(integration) if integration is not None else ""
     if not token:
         token = getattr(settings, "TELEGRAM_BOT_TOKEN", "") or ""
     if not token:
         return
+    label = kind or "media"
     client = TelegramApiClient(token)
     try:
         await client.send_message(
             chat_id,
-            "Samahani, naweza kusoma na kujibu ujumbe wa maandishi (text) pekee.",
+            (
+                f"Samahani, kwa sasa naweza kusoma maandishi, picha na PDF pekee "
+                f"(media ya aina '{label}' bado haiwezi kusindika). Tafadhali tuma maandishi "
+                "au picha/PDF. (I can currently read text, photos and PDFs only.)"
+            ),
         )
     except TelegramApiError as exc:
         logger.warning("Failed to send non-text notice: %s", exc)
@@ -290,7 +361,8 @@ async def process_telegram_update(
     chat = message.get("chat") or {}
     from_user = message.get("from") or {}
     chat_id = str(chat.get("id", ""))
-    text = (message.get("text") or "").strip()
+    # Media captions arrive in ``caption`` rather than ``text``.
+    text = (message.get("text") or message.get("caption") or "").strip()
     sender_name = (
         (from_user.get("first_name") or "").strip()
         + (" " + from_user.get("last_name", "").strip() if from_user.get("last_name") else "")
@@ -299,8 +371,59 @@ async def process_telegram_update(
     if not chat_id:
         return
 
-    if not text:
-        await _handle_non_text(chat_id, integration)
+    token = _get_token(integration)
+    if not token:
+        logger.error("Telegram bot token missing for integration %s", integration.id)
+        return
+    client = TelegramApiClient(token)
+
+    media = _extract_media(message)
+    attachments: list[dict] = []
+    if media:
+        if not media["supported"]:
+            # Still use the caption when present; otherwise explain honestly.
+            if not text:
+                await _handle_non_text(chat_id, integration, media["kind"])
+                return
+        elif media["file_size"] and media["file_size"] > MAX_MEDIA_BYTES:
+            await _send_system(
+                chat_id,
+                "Samahani, faili hili ni kubwa sana kusindika. Tafadhali tuma picha ndogo au PDF. "
+                "(This file is too large to process.)",
+                integration,
+            )
+            if not text:
+                return
+        else:
+            try:
+                file_info = await client.get_file(media["file_id"])
+                data = await client.download_file(file_info["file_path"])
+                if len(data) > MAX_MEDIA_BYTES:
+                    raise TelegramApiError("downloaded file exceeds the size limit")
+                attachments.append(
+                    {
+                        "mime_type": media["mime_type"],
+                        "data": data,
+                        "filename": media["filename"],
+                    }
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Could not read Telegram media (integration=%s kind=%s): %s",
+                    integration.id,
+                    media["kind"],
+                    exc,
+                )
+                if not text:
+                    await _send_system(
+                        chat_id,
+                        "Samahani, picha/faili halikuweza kusomwa kwa sasa. Tafadhali jaribu tena.",
+                        integration,
+                    )
+                    return
+
+    if not text and not attachments:
+        await _handle_non_text(chat_id, integration, media["kind"] if media else None)
         return
 
     if text == "/start":
@@ -359,6 +482,7 @@ async def process_telegram_update(
         sender_name=sender_name,
         sender_type="customer",
         trusted_channel=True,
+        attachments=attachments,
     )
 
     reply = result.get("reply") or ""
@@ -386,11 +510,6 @@ async def process_telegram_update(
     if not reply:
         return
 
-    token = _get_token(integration)
-    if not token:
-        logger.error("Telegram bot token missing for integration %s", integration.id)
-        return
-    client = TelegramApiClient(token)
     try:
         await client.send_message(chat_id, reply)
     except TelegramApiError as exc:

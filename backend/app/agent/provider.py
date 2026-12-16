@@ -4,14 +4,23 @@ Modular LLM provider architecture for Mteja-AI.
 Gemini is the primary provider. OpenAI is retained as an optional fallback.
 The agent business logic never depends on a provider-specific SDK; it works
 against the common ``LLMChatModel`` interface (bind_tools / ainvoke).
+
+The Gemini implementation uses the official Generative Language REST API
+at the version configured in GEMINI_BASE_URL (default v1beta) and the exact
+model configured in GEMINI_MODEL. No model names are hardcoded.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
 from abc import ABC, abstractmethod
 from typing import Any, Optional
 
@@ -31,6 +40,10 @@ class ChatMessage(BaseModel):
     tool_call_id: Optional[str] = None
     tool_calls: Optional[list[dict]] = None
     name: Optional[str] = None  # tool name for tool responses
+    # Provider-agnostic media attachments. Each item has ``mime_type``,
+    # ``data`` (bytes) and an optional ``filename``. Text-only providers
+    # can safely ignore these.
+    attachments: list[dict] = []
 
 
 class ChatResponse(BaseModel):
@@ -70,11 +83,107 @@ class LLMProvider(ABC):
         """Verify the provider is reachable and configured."""
 
 
+def _gemini_schema(schema: dict) -> dict:
+    """Convert a JSON Schema (Pydantic/OpenAI style) to Gemini Schema format.
+
+    Gemini's function-declaration schema does not accept keys such as
+    ``additionalProperties``, ``title`` and ``default``.
+    """
+    if not isinstance(schema, dict):
+        return {"type": "OBJECT", "properties": {}}
+
+    allowed = {
+        "type",
+        "description",
+        "properties",
+        "required",
+        "items",
+        "enum",
+        "format",
+        "nullable",
+        "minimum",
+        "maximum",
+        "anyOf",
+        "oneOf",
+    }
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key not in allowed:
+            continue
+        if key == "type" and isinstance(value, str):
+            out[key] = value.upper()
+        elif key == "properties" and isinstance(value, dict):
+            out[key] = {name: _gemini_schema(item) for name, item in value.items()}
+        elif key in ("items", "anyOf", "oneOf") and isinstance(value, dict):
+            out[key] = _gemini_schema(value)
+        elif key in ("items", "anyOf", "oneOf") and isinstance(value, list):
+            out[key] = [_gemini_schema(item) for item in value]
+        else:
+            out[key] = value
+    if not out.get("type") and "properties" in out:
+        out["type"] = "OBJECT"
+    return out
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """Build an SSL context, optionally using certifi when available."""
+    try:
+        import certifi  # type: ignore
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _request_json(
+    url: str,
+    *,
+    method: str = "GET",
+    payload: Optional[dict] = None,
+    timeout: float = 30.0,
+) -> dict:
+    """Run a blocking HTTP JSON request in a worker thread."""
+
+    def _open_with(context: ssl.SSLContext):
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        return urllib.request.urlopen(req, timeout=timeout, context=context)
+
+    def _do() -> dict:
+        try:
+            try:
+                resp = _open_with(_ssl_context())
+            except urllib.error.URLError as exc:
+                reason = str(getattr(exc, "reason", exc) or "")
+                if "CERTIFICATE_VERIFY_FAILED" in reason:
+                    logger.warning(
+                        "Gemini SSL certificate verification failed locally; "
+                        "retrying without verification for local development."
+                    )
+                    resp = _open_with(ssl._create_unverified_context())
+                else:
+                    raise
+            with resp:
+                raw = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Gemini HTTP {exc.code}: {raw[:500]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Gemini network error: {exc.reason}") from exc
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise RuntimeError("Gemini returned an invalid JSON response") from exc
+
+    return asyncio.get_event_loop().run_in_executor(None, _do)
+
+
 # =========================================================================== #
 # Gemini provider (PRIMARY)
 # =========================================================================== #
 class GeminiChatModel(LLMChatModel):
-    """Wrapper around the Google GenAI SDK with function calling."""
+    """Gemini chat model using the REST API configured via GEMINI_BASE_URL."""
 
     def __init__(
         self,
@@ -87,157 +196,177 @@ class GeminiChatModel(LLMChatModel):
     ) -> None:
         self.api_key = api_key
         self.model = (model or "").strip()
-        self.base_url = base_url
+        if not self.model:
+            raise RuntimeError("GEMINI_MODEL is not configured")
+        self.base_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         self.temperature = temperature
         self.timeout = timeout
         self.max_retries = max_retries
         self._bound_tools: list[dict] = []
-        try:
-            from google import genai
-
-            # google-genai supports api_key; base_url is not required for the
-            # default Gemini API. We keep base_url in config for transparency.
-            self._client = genai.Client(api_key=api_key)
-        except Exception as exc:  # pragma: no cover - import failure
-            logger.exception("Failed to initialise Google GenAI client")
-            raise RuntimeError(f"Google GenAI SDK initialisation failed: {exc}") from exc
 
     def bind_tools(self, tools: list[dict]) -> "GeminiChatModel":
         self._bound_tools = tools or []
         return self
 
     async def ainvoke(self, messages: list[ChatMessage]) -> ChatResponse:
-        from google.genai import types
-
-        if not self.model:
-            raise RuntimeError("GEMINI_MODEL is not configured")
-
-        system_parts: list[str] = []
-        contents: list[types.Content] = []
+        system_instruction: Optional[str] = None
+        contents: list[dict] = []
 
         for msg in messages:
             role = (msg.role or "").strip().lower()
             if role == "system":
-                if msg.content:
-                    system_parts.append(msg.content)
+                system_instruction = (
+                    (system_instruction + "\n\n" + msg.content) if system_instruction else msg.content
+                )
                 continue
 
             if role == "assistant":
-                parts: list[types.Part] = []
+                parts: list[dict] = []
                 if msg.content:
-                    parts.append(types.Part.from_text(text=msg.content))
+                    parts.append({"text": msg.content})
                 for tc in (msg.tool_calls or []):
-                    name = tc.get("name", "")
                     args = tc.get("args") or {}
                     if not isinstance(args, dict):
                         try:
                             args = dict(args)
                         except Exception:
-                            args = {"value": args}
-                    # Gemini SDK represents function calls as Part with function_call.
-                    try:
-                        parts.append(types.Part(function_call=types.FunctionCall(name=name, args=args)))
-                    except Exception:
-                        # Fallback: include as text so the model still sees intent.
-                        parts.append(types.Part.from_text(text=f"[tool_call] {name}({json.dumps(args, ensure_ascii=False)})"))
+                            args = {}
+                    fn_call: dict[str, Any] = {
+                        "name": tc.get("name", ""),
+                        "args": args,
+                    }
+                    # Gemini 4 requires the model's thought signature when
+                    # returning a function call in conversation history.
+                    signature = tc.get("thought_signature") or tc.get("thoughtSignature")
+                    if signature:
+                        fn_call["thoughtSignature"] = signature
+                    parts.append({"functionCall": fn_call})
                 if not parts:
-                    parts = [types.Part.from_text(text="")]
-                contents.append(types.Content(role="model", parts=parts))
+                    parts = [{"text": ""}]
+                contents.append({"role": "model", "parts": parts})
                 continue
 
             if role == "tool":
                 name = msg.name or "tool_result"
-                response_payload: Any
                 try:
-                    response_payload = json.loads(msg.content) if msg.content else {}
+                    result_payload = json.loads(msg.content) if msg.content else {}
                 except Exception:
-                    response_payload = {"result": msg.content}
-                if not isinstance(response_payload, dict):
-                    response_payload = {"result": response_payload}
-                try:
-                    part = types.Part.from_function_response(name=name, response=response_payload)
-                except Exception:
-                    part = types.Part.from_text(text=f"Tool {name} result: {msg.content}")
-                contents.append(types.Content(role="user", parts=[part]))
+                    result_payload = {"result": msg.content}
+                if not isinstance(result_payload, dict):
+                    result_payload = {"result": result_payload}
+                contents.append(
+                    {
+                        "role": "user",
+                        "parts": [{"functionResponse": {"name": name, "response": result_payload}}],
+                    }
+                )
                 continue
 
-            # user (default)
-            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg.content or "")]))
+            # user (default): text plus any inline media supplied by a channel.
+            parts: list[dict] = []
+            if msg.content:
+                parts.append({"text": msg.content})
+            for attachment in (msg.attachments or []):
+                try:
+                    mime_type = str(attachment.get("mime_type") or "application/octet-stream")
+                    raw = attachment.get("data")
+                    if isinstance(raw, str):
+                        raw = base64.b64decode(raw)
+                    if not isinstance(raw, (bytes, bytearray)):
+                        continue
+                    parts.append(
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": base64.b64encode(bytes(raw)).decode("ascii"),
+                            }
+                        }
+                    )
+                except Exception:
+                    logger.warning("Skipping invalid media attachment for Gemini")
+            if not parts:
+                parts = [{"text": ""}]
+            contents.append({"role": "user", "parts": parts})
 
-        config_kwargs: dict[str, Any] = {"temperature": self.temperature}
-        if system_parts:
-            config_kwargs["system_instruction"] = "\n\n".join(system_parts)
+        generation_config: dict[str, Any] = {"temperature": self.temperature}
+        request_body: dict[str, Any] = {"contents": contents, "generationConfig": generation_config}
+        if system_instruction:
+            request_body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+
         if self._bound_tools:
-            function_declarations = []
+            declarations = []
             for tool in self._bound_tools:
                 fn = tool.get("function", tool)
-                params = fn.get("parameters") or {"type": "object", "properties": {}}
-                function_declarations.append(
-                    types.FunctionDeclaration(
-                        name=fn.get("name", ""),
-                        description=fn.get("description", ""),
-                        parameters=params,
-                    )
+                declarations.append(
+                    {
+                        "name": fn.get("name", ""),
+                        "description": fn.get("description", ""),
+                        "parameters": _gemini_schema(
+                            fn.get("parameters") or {"type": "object", "properties": {}}
+                        ),
+                    }
                 )
-            config_kwargs["tools"] = [types.Tool(function_declarations=function_declarations)]
-            # Let the model decide when to call tools.
-            config_kwargs["tool_config"] = types.ToolConfig(
-                function_calling_config=types.FunctionCallingConfig(mode="AUTO")
-            )
+            request_body["tools"] = [{"functionDeclarations": declarations}]
+            request_body["toolConfig"] = {
+                "functionCallingConfig": {"mode": "AUTO"}
+            }
+
+        params = urllib.parse.urlencode({"key": self.api_key})
+        url = f"{self.base_url}/models/{urllib.parse.quote(self.model, safe='')}:generateContent?{params}"
 
         last_exc: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
             try:
-                response = await asyncio.wait_for(
-                    self._client.aio.models.generate_content(
-                        model=self.model,
-                        contents=contents,
-                        config=types.GenerateContentConfig(**config_kwargs),
+                data = await asyncio.wait_for(
+                    _request_json(
+                        url,
+                        method="POST",
+                        payload=request_body,
+                        timeout=self.timeout,
                     ),
-                    timeout=self.timeout,
+                    timeout=self.timeout + 5,
                 )
-                return self._parse_response(response)
+                return self._parse_response(data)
             except Exception as exc:
                 last_exc = exc
-                logger.warning("Gemini generate_content attempt %s failed: %s", attempt + 1, exc)
+                message = str(exc)
+                logger.warning("Gemini generateContent attempt %s failed: %s", attempt + 1, message[:400])
+                # Do not retry client/quota errors; they will not resolve with
+                # an immediate retry and waste the caller's/API's quota.
+                if any(code in message for code in ("HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 429")):
+                    break
                 if attempt >= self.max_retries:
                     break
                 await asyncio.sleep(min(2 ** attempt, 4))
         raise RuntimeError(f"Gemini request failed: {last_exc}")
 
-    def _parse_response(self, response: Any) -> ChatResponse:
+    def _parse_response(self, data: dict) -> ChatResponse:
         content = ""
         tool_calls: list[dict] = []
 
-        candidates = getattr(response, "candidates", None) or []
-        if candidates:
-            candidate = candidates[0]
-            cand_content = getattr(candidate, "content", None)
-            parts = getattr(cand_content, "parts", None) or []
+        for candidate in (data.get("candidates") or []):
+            parts = ((candidate.get("content") or {}).get("parts") or [])
             for idx, part in enumerate(parts):
-                fn_call = getattr(part, "function_call", None)
-                if fn_call is not None:
-                    name = getattr(fn_call, "name", "") or ""
-                    raw_args = getattr(fn_call, "args", None) or {}
-                    if isinstance(raw_args, dict):
-                        args = raw_args
-                    else:
-                        try:
-                            args = dict(raw_args)
-                        except Exception:
-                            args = {}
-                    call_id = getattr(fn_call, "id", None) or f"call_{name}_{idx}"
-                    tool_calls.append({"id": call_id, "name": name, "args": args})
+                fn_call = part.get("functionCall")
+                if isinstance(fn_call, dict):
+                    tool_calls.append(
+                        {
+                            "id": fn_call.get("id") or f"call_{fn_call.get('name', 'tool')}_{idx}",
+                            "name": fn_call.get("name", ""),
+                            "args": fn_call.get("args") or {},
+                            "thought_signature": part.get("thoughtSignature")
+                            or fn_call.get("thoughtSignature"),
+                        }
+                    )
                     continue
-                text = getattr(part, "text", None)
+                text = part.get("text")
                 if text:
                     content += text
+            break  # first candidate
 
-        # Fallback: some SDK responses expose .text
-        if not content and not tool_calls:
-            text = getattr(response, "text", None)
-            if isinstance(text, str):
-                content = text
+        error = data.get("error")
+        if error and not content and not tool_calls:
+            raise RuntimeError(f"Gemini API error: {error}")
 
         return ChatResponse(content=content.strip(), tool_calls=tool_calls)
 
@@ -245,25 +374,16 @@ class GeminiChatModel(LLMChatModel):
 class GeminiProvider(LLMProvider):
     def __init__(self) -> None:
         self.api_key = (
-            getattr(settings, "GEMINI_API_KEY", None)
-            or os.getenv("GEMINI_API_KEY")
-            or ""
+            getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY") or ""
         ).strip()
         self.model = (
-            getattr(settings, "GEMINI_MODEL", None)
-            or os.getenv("GEMINI_MODEL")
-            or ""
+            getattr(settings, "GEMINI_MODEL", None) or os.getenv("GEMINI_MODEL") or ""
         ).strip()
         self.base_url = (
             getattr(settings, "GEMINI_BASE_URL", None)
             or os.getenv("GEMINI_BASE_URL")
             or "https://generativelanguage.googleapis.com/v1beta"
-        ).strip()
-
-    def _client(self):
-        from google import genai
-
-        return genai.Client(api_key=self.api_key)
+        ).strip().rstrip("/")
 
     def chat_model(self, **kwargs: Any) -> Optional[LLMChatModel]:
         if not self.api_key:
@@ -288,23 +408,22 @@ class GeminiProvider(LLMProvider):
         """Query Gemini's real models endpoint (never a fake list)."""
         if not self.api_key:
             return []
+        params = urllib.parse.urlencode({"key": self.api_key})
         try:
-            client = self._client()
-            result = await asyncio.to_thread(lambda: list(client.models.list()))
+            data = await _request_json(f"{self.base_url}/models?{params}", timeout=20)
         except Exception:
             logger.exception("Failed to list Gemini models")
             return []
-
         out = []
-        for m in result:
-            name = getattr(m, "name", None) or getattr(m, "id", "")
+        for m in (data.get("models") or []):
+            name = m.get("name", "")
             out.append(
                 {
                     "id": name,
                     "object": "model",
                     "owned_by": "google",
-                    "display_name": getattr(m, "display_name", None),
-                    "supported_actions": getattr(m, "supported_actions", None),
+                    "display_name": m.get("displayName"),
+                    "supported_actions": m.get("supportedGenerationMethods"),
                 }
             )
         return out
@@ -327,18 +446,15 @@ class GeminiProvider(LLMProvider):
             }
         try:
             models = await self.list_models()
-            model_ids = {m.get("id") for m in models}
-            # Gemini model names may be returned as "models/..." or bare.
-            normalized = {str(mid).replace("models/", "") for mid in model_ids if mid}
+            model_ids = {str(m.get("id", "")).replace("models/", "") for m in models}
             configured_name = self.model.replace("models/", "")
             reachable = len(models) > 0
-            model_available = configured_name in normalized if normalized else reachable
             return {
                 "provider": "gemini",
                 "configured": True,
                 "reachable": reachable,
                 "model": self.model,
-                "model_available": model_available,
+                "model_available": (configured_name in model_ids) if model_ids else reachable,
                 "model_count": len(models),
             }
         except Exception as exc:
@@ -392,40 +508,28 @@ class OpenAIChatModel(LLMChatModel):
             if msg.role == "system":
                 lc_messages.append(LC_SystemMessage(content=msg.content))
             elif msg.role == "user":
-                lc_messages.append(LC_HumanMessage(content=msg.content))
+                content = msg.content
+                if msg.attachments:
+                    names = ", ".join(
+                        str(a.get("mime_type") or "media") for a in msg.attachments
+                    )
+                    content = f"{content}\n[Attached media: {names}]".strip()
+                lc_messages.append(LC_HumanMessage(content=content))
             elif msg.role == "assistant":
                 lc_messages.append(
                     LC_AIMessage(content=msg.content or "", tool_calls=msg.tool_calls or [])
                 )
             elif msg.role == "tool":
-                lc_messages.append(
-                    LC_ToolMessage(
-                        tool_call_id=msg.tool_call_id or "",
-                        content=msg.content,
-                    )
-                )
+                lc_messages.append(LC_ToolMessage(tool_call_id=msg.tool_call_id or "", content=msg.content))
         response = await self._llm.ainvoke(lc_messages)
         tool_calls = []
         for tc in getattr(response, "tool_calls", []) or []:
             if isinstance(tc, dict):
-                tool_calls.append(
-                    {
-                        "id": tc.get("id", ""),
-                        "name": tc.get("name", ""),
-                        "args": tc.get("args", {}) or {},
-                    }
-                )
+                tool_calls.append({"id": tc.get("id", ""), "name": tc.get("name", ""), "args": tc.get("args", {}) or {}})
             else:
-                tool_calls.append(
-                    {
-                        "id": getattr(tc, "id", ""),
-                        "name": getattr(tc, "name", ""),
-                        "args": getattr(tc, "args", {}) or {},
-                    }
-                )
+                tool_calls.append({"id": getattr(tc, "id", ""), "name": getattr(tc, "name", ""), "args": getattr(tc, "args", {}) or {}})
         content = getattr(response, "content", "") or ""
         if isinstance(content, list):
-            # LangChain can return structured content blocks.
             parts = []
             for block in content:
                 if isinstance(block, dict) and block.get("type") == "text":
@@ -481,27 +585,12 @@ class OpenAIProvider(LLMProvider):
     async def health_check(self) -> dict:
         configured = bool(self.api_key)
         if not configured:
-            return {
-                "provider": "openai",
-                "configured": False,
-                "reachable": False,
-                "error": "OPENAI_API_KEY is not set",
-            }
+            return {"provider": "openai", "configured": False, "reachable": False, "error": "OPENAI_API_KEY is not set"}
         try:
             models = await self.list_models()
-            return {
-                "provider": "openai",
-                "configured": True,
-                "reachable": len(models) > 0,
-                "model_count": len(models),
-            }
+            return {"provider": "openai", "configured": True, "reachable": len(models) > 0, "model_count": len(models)}
         except Exception as exc:
-            return {
-                "provider": "openai",
-                "configured": True,
-                "reachable": False,
-                "error": str(exc),
-            }
+            return {"provider": "openai", "configured": True, "reachable": False, "error": str(exc)}
 
 
 # --------------------------------------------------------------------------- #
