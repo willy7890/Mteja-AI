@@ -1,7 +1,8 @@
 ESCALATION_KEYWORDS = [
-    "nataka kuongea na mtu", "human", "ongea na msimamizi", "malalamiko",
+    "nataka kuongea na mtu", "ongea na mtu", "kuongea na mtu",
+    "human", "ongea na msimamizi", "malalamiko",
     "refund", "sheria", "mwanasheria", "nimekasirika", "hii ni upuuzi",
-    "manager", "supervisor", "complaint",
+    "manager", "supervisor", "complaint", "nataka kuongea",
 ]
 
 

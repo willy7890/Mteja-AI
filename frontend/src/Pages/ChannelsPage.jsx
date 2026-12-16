@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   X,
   Loader2,
+  MessageSquare,
 } from 'lucide-react';
 import {
   FaWhatsapp,
@@ -119,6 +120,7 @@ function ChannelsPage() {
   const [syncingId, setSyncingId] = useState(null);
   const [telegramActionLoading, setTelegramActionLoading] = useState(false);
   const [telegramError, setTelegramError] = useState('');
+  const [telegramConversations, setTelegramConversations] = useState([]);
 
   const updateTelegramChannel = (status) => {
     setChannels((current) =>
@@ -126,14 +128,17 @@ function ChannelsPage() {
         if (channel.type !== 'telegram') return channel;
         const bot = status?.bot;
         const connected = Boolean(status?.connected && status?.webhook?.configured);
+        const totalConversations = status?.stats?.total_conversations ?? 0;
         return {
           ...channel,
           connected,
           accountInfo: connected && bot?.username ? `@${bot.username}` : 'Not connected',
           lastSync: connected ? 'Just now' : '—',
           statusText: connected
-            ? 'Receiving Telegram messages'
+            ? `Receiving Telegram messages · ${totalConversations} conversation(s)`
             : status?.error || 'Connect bot to receive messages',
+          telegramStatus: status || null,
+          telegramConversations: status?.stats?.total_conversations ?? 0,
         };
       })
     );
@@ -145,6 +150,33 @@ function ChannelsPage() {
       updateTelegramChannel(status);
     } catch (error) {
       updateTelegramChannel({ error: error.message });
+    }
+  };
+
+  const handleTelegramVerify = async () => {
+    try {
+      const status = await apiAuthPost('/api/v1/telegram/verify', {});
+      updateTelegramChannel(status);
+    } catch (error) {
+      setTelegramError(error.message || 'Verification failed');
+    }
+  };
+
+  const handleTelegramRegisterWebhook = async () => {
+    try {
+      await apiAuthPost('/api/v1/telegram/webhook/register', {});
+      await loadTelegramStatus();
+    } catch (error) {
+      setTelegramError(error.message || 'Failed to register webhook');
+    }
+  };
+
+  const handleTelegramViewConversations = async () => {
+    try {
+      const convs = await apiGet('/api/v1/telegram/conversations');
+      setTelegramConversations(Array.isArray(convs) ? convs : []);
+    } catch (error) {
+      setTelegramError(error.message || 'Failed to load conversations');
     }
   };
 
@@ -335,6 +367,67 @@ function ChannelsPage() {
                     {ch.statusText || (ch.connected ? 'Active' : 'Not connected')}
                   </span>
                 </div>
+                {ch.type === 'telegram' && ch.telegramStatus && (
+                  <>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#68756F]">Connection:</span>
+                      <span className="font-semibold text-[#10231C] capitalize">
+                        {ch.telegramStatus.status || (ch.telegramStatus.connected ? 'connected' : 'disconnected')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#68756F]">Bot:</span>
+                      <span className="font-medium text-[#10231C] truncate max-w-[180px]">
+                        {ch.telegramStatus.bot?.username
+                          ? `@${ch.telegramStatus.bot.username}`
+                          : (ch.telegramStatus.bot?.name || '—')}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#68756F]">Webhook:</span>
+                      <span className="font-medium text-[#10231C]">
+                        {ch.telegramStatus.webhook?.configured ? 'Configured' : 'Not configured'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[#68756F]">Conversations:</span>
+                      <span className="font-medium text-[#10231C]">
+                        {ch.telegramConversations ?? 0}
+                      </span>
+                    </div>
+                    {ch.telegramStatus.last_check && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#68756F]">Last check:</span>
+                        <span className="font-medium text-[#10231C]">
+                          {new Date(ch.telegramStatus.last_check).toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleTelegramVerify}
+                        className="px-2.5 py-1 rounded-lg bg-[#F7F6F1] border border-[#E2E4DF] text-[#10231C] font-semibold hover:bg-[#E9E7DF]"
+                      >
+                        Verify
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTelegramRegisterWebhook}
+                        className="px-2.5 py-1 rounded-lg bg-[#F7F6F1] border border-[#E2E4DF] text-[#10231C] font-semibold hover:bg-[#E9E7DF]"
+                      >
+                        Register/refresh webhook
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTelegramViewConversations}
+                        className="px-2.5 py-1 rounded-lg bg-[#F7F6F1] border border-[#E2E4DF] text-[#10231C] font-semibold hover:bg-[#E9E7DF]"
+                      >
+                        View conversations
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 

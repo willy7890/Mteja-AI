@@ -26,6 +26,44 @@
 
 ---
 
+
+## Updated implementation notes (Agentic Inventory & Smart Pricing)
+
+This repository contains the evolving MtejaAI codebase (FastAPI backend + React/Vite frontend). The sections below include original planning notes; the actual implementation now includes additional modules (auth, billing, WhatsApp/Telegram integrations, stock management, agentic pricing tools).
+
+### What was repaired/added in this pass
+- Added `backend/requirements.txt` (was missing; Docker build depended on it).
+- Repaired Alembic bootstrap (`backend/alembic.ini`, `backend/alembic/env.py`) and added migration `backend/alembic/versions/20261214_agentic_inventory_pricing.py`.
+- Added backend/frontend env examples (`backend/.env.example`, `frontend/.env.example`).
+- Replaced placeholder `scripts/setup.sh` and `scripts/dev.sh` with working local-dev scripts.
+- Removed accidental junk files (`backend/None`, `backend/type`).
+- Enabled rate-limiting middleware via `RATE_LIMIT_ENABLED` setting.
+- Fixed duplicate Telegram router imports in `backend/app/main.py`.
+
+### Agentic Inventory & Smart Pricing (real backend)
+- Stock model extended with pricing controls: `buying_price`, `min_selling_price`, `max_selling_price`, `default_selling_price`, `max_discount_percent`, `ai_auto_discount_enabled`, `ai_approval_required`, `min_stock_threshold`, `expiry_date`, `sku`.
+- Audit/proposal table: `stock_pricing_actions` (`backend/app/models/stock_action.py`).
+- Pricing/agent service: `backend/app/services/inventory_pricing_service.py`.
+  - Tools/actions: inventory summary, recommendation, discount calculation, propose/apply (guarded), approve, reject, restore previous price.
+  - Safeguards: merchant/org ownership checks, min/max price enforcement, max discount enforcement, buying-price floor, low-stock discount protection, idempotency key support, DB row locking for apply/approve.
+- API endpoints (authenticated):
+  - `GET /api/v1/stock/ai/summary`
+  - `GET /api/v1/stock/ai/recommendations`
+  - `POST /api/v1/stock/{id}/ai/recommend`
+  - `POST /api/v1/stock/{id}/ai/discount` (proposal/apply; approval required by default)
+  - `GET /api/v1/stock/ai/actions`
+  - `POST /api/v1/stock/ai/actions/{id}/approve`
+  - `POST /api/v1/stock/ai/actions/{id}/reject`
+  - `POST /api/v1/stock/ai/actions/{id}/restore`
+- AI chat (`POST /api/v1/ai/generate-reply`) now routes inventory/pricing questions to real DB-backed tools (summary/low-stock/recommendation/proposal/restore) and does not claim execution without backend confirmation.
+
+### Quick run (local)
+1. `cp backend/.env.example backend/.env` and set `SECRET_KEY` + `DATABASE_URL` (Postgres).
+2. `cp frontend/.env.example frontend/.env`
+3. Backend: `cd backend && python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && uvicorn app.main:app --reload`
+4. Frontend: `cd frontend && npm install && npm run dev`
+5. Optional DB migrations (after DB/env are set): `cd backend && alembic upgrade head` (or rely on dev `create_all` startup).
+
 ## 📌 Table of Contents
 
 - [About the Project](#-about-the-project)

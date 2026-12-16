@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
   Bot,
   Sparkles,
@@ -8,8 +8,14 @@ import {
   Save,
   Check,
 } from 'lucide-react';
+import { apiPost } from '../api';
+import { API_BASE_URL } from '../api/Client';
 
 function AiAgentPage() {
+  const getStatusDotClass = (status) => {
+    if (!status || !status.configured || !status.reachable) return 'bg-[#F59E0B]';
+    return 'bg-[#22C55E]';
+  };
   const [activeTab, setActiveTab] = useState('teach');
 
   const [businessDesc, setBusinessDesc] = useState('');
@@ -27,8 +33,35 @@ function AiAgentPage() {
   const [simMessages, setSimMessages] = useState([]);
   const [simInput, setSimInput] = useState('');
   const [isSimTyping, setIsSimTyping] = useState(false);
+  const [conversationId, setConversationId] = useState(null);
+  const [providerStatus, setProviderStatus] = useState(null);
 
-  const handleSimSend = (e) => {
+  const scrollRef = useRef(null);
+
+  const scrollToBottom = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  };
+
+  const checkProviderStatus = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL || 'http://127.0.0.1:8000'}/api/v1/ai/models`);
+      const data = await res.json();
+      setProviderStatus(data.health || { provider: 'unknown', configured: false });
+    } catch {
+      setProviderStatus({ provider: 'unknown', configured: false, reachable: false });
+    }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+    checkProviderStatus();
+  }, []);
+
+  useEffect(() => { scrollToBottom(); }, [simMessages]);
+
+  const handleSimSend = async (e) => {
     e.preventDefault();
     if (!simInput.trim()) return;
 
@@ -37,44 +70,54 @@ function AiAgentPage() {
     setSimInput('');
     setIsSimTyping(true);
 
-    setTimeout(() => {
-      let aiReply =
-        'Asante kwa ujumbe wako. Nimerekodi na nitakusaidia sasa hivi.';
-      let intent = 'General Inquiry';
-
-      const lower = userText.toLowerCase();
-      if (
-        lower.includes('delivery') ||
-        lower.includes('wapi') ||
-        lower.includes('eneo')
-      ) {
-        aiReply =
-          'Tunafanya delivery maeneo mbalimbali. Tafadhali niambie eneo lako ili nikupe gharama sahihi.';
-        intent = 'Delivery Inquiry';
-      } else if (
-        lower.includes('bei') ||
-        lower.includes('price') ||
-        lower.includes('gharama')
-      ) {
-        aiReply =
-          'Bei zinategemea bidhaa. Niambie bidhaa unayotafuta ili nikupe bei sahihi.';
-        intent = 'Pricing Inquiry';
-      } else if (
-        lower.includes('lipa') ||
-        lower.includes('payment') ||
-        lower.includes('mpesa')
-      ) {
-        aiReply =
-          'Unaweza kulipa kupitia mobile money au bank transfer. Nitakupa maelezo baada ya kuthibitisha oda.';
-        intent = 'Payment Inquiry';
+    try {
+      const res = await apiPost('/api/v1/agents/chat', {
+        message: userText,
+        conversation_id: conversationId,
+      });
+      if (res.conversation_id && !conversationId) {
+        setConversationId(res.conversation_id);
       }
-
+      if (!res.ok) {
+        setSimMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: res.reply || `Error: ${res.error || 'AI service unavailable'}`,
+            intent: 'Error',
+            latency: '—',
+            error: true,
+          },
+        ]);
+        setChatError(res.error || 'AI service returned an error.');
+      } else {
+        setSimMessages((prev) => [
+          ...prev,
+          {
+            sender: 'ai',
+            text: res.reply || 'I received your message.',
+            intent: res.escalate ? 'Escalated' : (res.requires_approval ? 'Approval required' : 'Completed'),
+            latency: res.iterations ? `${res.iterations} step(s)` : '—',
+            data: res.tool_results,
+            pending_actions: res.pending_actions,
+          },
+        ]);
+      }
+    } catch {
       setSimMessages((prev) => [
         ...prev,
-        { sender: 'ai', text: aiReply, intent, latency: '1.2s' },
+        {
+          sender: 'ai',
+          text: 'Samahani, mfumo wa AI haipasuki sasa. Tafadhali angalia mazingira ya GEMINI_API_KEY. (Sorry, the AI service is not reachable right now.)',
+          intent: 'Error',
+          latency: '—',
+          error: true,
+        },
       ]);
+    } finally {
       setIsSimTyping(false);
-    }, 800);
+      scrollToBottom();
+    }
   };
 
   const handleSaveConfig = () => {
@@ -121,7 +164,8 @@ function AiAgentPage() {
           { id: 'tone', label: '2. Tone & Languages' },
           { id: 'rules', label: '3. Escalation Rules' },
           { id: 'hours', label: '4. Working Hours' },
-          { id: 'preview', label: '5. Live AI Simulator' },
+          { id: 'inventory', label: '5. Inventory & Pricing AI' },
+          { id: 'preview', label: '6. Live AI Simulator' },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -415,6 +459,65 @@ function AiAgentPage() {
       )}
 
       {/* TAB 5: Simulator */}
+
+      {activeTab === 'inventory' && (
+        <div className="space-y-6 animate-in fade-in duration-300">
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-[#10231C]">Inventory & Smart Pricing (Agentic)</h3>
+                <p className="text-xs text-[#68756F] mt-1">Real data from stock API. Discounts are validated against merchant min/max price and max discount rules. Default mode is approval required.</p>
+              </div>
+              <button onClick={loadInventoryAI} className="px-4 py-2 rounded-xl border border-[#E2E4DF] text-sm font-semibold">Refresh</button>
+            </div>
+            {inventoryError && <div className="text-sm text-red-600">{inventoryError}</div>}
+            {inventoryLoading && <div className="text-sm text-[#68756F]">Loading...</div>}
+            {inventorySummary && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Products</div><div className="text-lg font-bold">{inventorySummary.total_products}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Total units</div><div className="text-lg font-bold">{inventorySummary.total_units}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Inventory value</div><div className="text-lg font-bold">{inventorySummary.inventory_value}</div></div>
+                <div className="p-3 rounded-xl bg-[#F3F1EA]"><div className="text-xs text-[#68756F]">Low stock</div><div className="text-lg font-bold">{inventorySummary.low_stock_count}</div></div>
+              </div>
+            )}
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <h3 className="text-base font-bold text-[#10231C]">Discount recommendations</h3>
+            {recommendations.map((r) => (
+              <div key={r.stock_id} className="border border-[#E2E4DF] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#10231C]">{r.name} <span className="text-xs text-[#68756F]">(qty {r.quantity})</span></div>
+                  <div className="text-sm text-[#68756F]">Current {r.current_price} → Proposed {r.proposed_price} ({r.discount_percent}%)</div>
+                  <div className="text-xs text-[#68756F] mt-1">Min {r.min_selling_price ?? '-'} / Max {r.max_selling_price ?? '-'} / Buying {r.buying_price ?? '-'}</div>
+                  <div className="text-xs text-[#68756F] mt-1">{r.reason}</div>
+                  <div className="text-xs mt-1"><span className="font-semibold">Guard:</span> {r.validation}</div>
+                </div>
+                <button onClick={() => proposeDiscount(r)} className="px-3 py-2 rounded-lg bg-[#10231C] text-white text-sm font-semibold disabled:opacity-50" disabled={r.discount_percent === '0.00'}>Propose (approval)</button>
+              </div>
+            ))}
+            {recommendations.length === 0 && !inventoryLoading && <div className="text-sm text-[#68756F]">No stock items found. Add stock first.</div>}
+          </div>
+          <div className="bg-white rounded-2xl border border-[#E2E4DF] p-6 md:p-8 space-y-4">
+            <h3 className="text-base font-bold text-[#10231C]">AI pricing actions (audit)</h3>
+            {actions.map((a) => (
+              <div key={a.id} className="border border-[#E2E4DF] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#10231C]">Action #{a.id} • stock {a.stock_id} • {a.status}</div>
+                  <div className="text-sm text-[#68756F]">{a.action_type} | {a.old_price ?? '-'} → {a.proposed_price ?? a.new_price ?? '-'} ({a.discount_percent ?? '0'}%)</div>
+                  <div className="text-xs text-[#68756F] mt-1">{a.reason}</div>
+                  {a.explanation && <div className="text-xs text-[#68756F] mt-1">{a.explanation}</div>}
+                </div>
+                <div className="flex gap-2">
+                  {a.status === 'pending' && <button onClick={() => approveAction(a.id)} className="px-3 py-2 rounded-lg bg-[#287A59] text-white text-sm">Approve</button>}
+                  {a.status === 'pending' && <button onClick={() => rejectAction(a.id)} className="px-3 py-2 rounded-lg border border-[#E2E4DF] text-sm">Reject</button>}
+                  {a.status === 'applied' && <button onClick={() => restoreAction(a.id)} className="px-3 py-2 rounded-lg border border-[#E2E4DF] text-sm">Restore</button>}
+                </div>
+              </div>
+            ))}
+            {actions.length === 0 && !inventoryLoading && <div className="text-sm text-[#68756F]">No AI pricing actions yet.</div>}
+          </div>
+        </div>
+      )}
       {activeTab === 'preview' && (
         <div className="bg-white rounded-2xl border border-[#E2E4DF] overflow-hidden flex flex-col md:flex-row h-[min(560px,calc(100dvh-10rem))] min-h-[420px]">
           <div className="w-full md:w-72 p-5 border-r border-[#E2E4DF] bg-[#F7F6F1] space-y-4">
@@ -428,7 +531,12 @@ function AiAgentPage() {
               {[
                 'Habari, mnazo delivery Kinondoni?',
                 'Bei ya bidhaa yenu ni ngapi?',
-                'Naomba namba ya Lipa Namba',
+                'Naomba namba ya Lipa Namba.',
+                'Ni bidhaa gani zinakaribia kuisha?',
+                'Naweza kupata faida kiasi gani nikikubali punguzo hili?',
+                'Unapigania saa ngapi?',
+                'Ni nambari gani ya simu yako?',
+                'Nitakusaidiani nini?'
               ].map((q) => (
                 <button
                   key={q}
@@ -444,9 +552,14 @@ function AiAgentPage() {
           <div className="flex-1 flex flex-col">
             <div className="p-3 border-b border-[#E2E4DF] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#35D98A] animate-pulse" />
-                <span className="text-xs font-bold text-[#10231C]">Test Bot</span>
+                <span className={`w-2.5 h-2.5 rounded-full ${getStatusDotClass(providerStatus)} animate-pulse`} />
+                <span className="text-xs font-bold text-[#10231C]">Test Bot ({providerStatus?.provider || '—'})</span>
               </div>
+              {providerStatus && !providerStatus?.configured && (
+                <div className="text-xs text-red-600 flex items-center gap-1">
+                  ⚠ Gemini not configured
+                </div>
+              )}
               <button
                 onClick={() => setSimMessages([])}
                 className="text-[11px] text-[#68756F] flex items-center gap-1"
@@ -455,7 +568,7 @@ function AiAgentPage() {
               </button>
             </div>
 
-            <div className="flex-1 p-4 overflow-y-auto space-y-3">
+            <div ref={scrollRef} className="flex-1 p-4 overflow-y-auto space-y-3">
               {simMessages.length === 0 && (
                 <p className="text-xs text-center text-[#68756F] mt-10">
                   Type a message to test the AI
@@ -470,13 +583,41 @@ function AiAgentPage() {
                     className={`max-w-md p-3 rounded-xl text-xs ${
                       msg.sender === 'user'
                         ? 'bg-[#10231C] text-white rounded-br-none'
-                        : 'bg-[#F7F6F1] border border-[#E2E4DF] text-[#14201B] rounded-bl-none'
+                        : msg.error
+                          ? 'bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] rounded-bl-none'
+                          : 'bg-[#F7F6F1] border border-[#E2E4DF] text-[#14201B] rounded-bl-none'
                     }`}
                   >
                     <p>{msg.text}</p>
                     {msg.intent && (
                       <div className="mt-2 pt-1.5 border-t border-[#E2E4DF] text-[10px] text-[#287A59]">
                         Intent: <b>{msg.intent}</b> · {msg.latency}
+                      </div>
+                    )}
+                    {msg.escalated && (
+                      <div className="mt-2 pt-1.5 border-t border-[#F59E0B] text-[10px] text-[#991B1B] font-bold">
+                        ⚠ Escalated to human agent
+                      </div>
+                    )}
+                    {msg.data && Array.isArray(msg.data) && msg.data.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#E2E4DF]">
+                        <div className="text-[10px] text-[#68756F] mb-1">Tool results:</div>
+                        {msg.data.map((d, di) => (
+                          <div key={di} className="text-[10px] text-[#14201B] mb-1">
+                            {d.ok ? '✓' : '✗'} {d.audit?.tool || 'tool'}
+                            {d.error ? `: ${d.error}` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {msg.pending_actions && msg.pending_actions.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#FCA5A5]">
+                        <div className="text-[10px] text-[#991B1B] font-bold mb-1">⚠ Approval required before applying:</div>
+                        {msg.pending_actions.map((a, ai) => (
+                          <div key={ai} className="text-[10px] text-[#14201B] mb-1">
+                            {a.data?.proposed_price ? `Propose ${a.audit?.tool}: ${a.data.old_price} → ${a.data.proposed_price}` : JSON.stringify(a).slice(0, 120)}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
