@@ -20,6 +20,7 @@ class GenerateReplyRequest(BaseModel):
     conversation_history: list[dict] | None = None
     conversation_id: int | None = None
     channel: str = "simulator"
+    language: str | None = None  # "en" | "sw" | None (auto-detect)
 
 
 @router.post("/generate-reply")
@@ -64,6 +65,11 @@ async def generate_reply(
         conversation_id=conversation_id,
         message=message,
         channel=(payload.channel or "simulator"),
+        reply_language=(
+            payload.language.strip().lower()
+            if (payload.language or "").strip().lower() in {"en", "sw"}
+            else None
+        ),
     )
 
     reply = result.get("reply") or ""

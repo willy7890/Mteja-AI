@@ -149,6 +149,7 @@ class AgentOrchestrator:
         conversation_id: Optional[int],
         message: str,
         attachments: Optional[list[dict]] = None,
+        reply_language: Optional[str] = None,
     ) -> dict[str, Any]:
         memory = MemoryManager(org_id)
         history = await memory.conversation_messages(conversation_id) if conversation_id else []
@@ -185,6 +186,21 @@ class AgentOrchestrator:
 
         # Build provider-agnostic messages.
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(org_name=org_name, org_id=org_id)
+        # Explicit channel preference (e.g. simulator language switch) wins;
+        # with no preference the model matches the customer's language.
+        if (reply_language or "").strip().lower() == "sw":
+            system_prompt += (
+                "\n\nREPLY LANGUAGE: Reply strictly in Kiswahili. "
+                "Use natural, polite Kiswahili (Kiswahili sanifu), even if the "
+                "customer writes in English. Business figures and tool values "
+                "must remain exactly as returned by the tools."
+            )
+        elif (reply_language or "").strip().lower() == "en":
+            system_prompt += (
+                "\n\nREPLY LANGUAGE: Reply strictly in English, even if the "
+                "customer writes in Kiswahili. Business figures and tool values "
+                "must remain exactly as returned by the tools."
+            )
         messages: list[ChatMessage] = [ChatMessage(role="system", content=system_prompt)]
         for turn in history:
             role = "assistant" if turn["role"] == "assistant" else "user"

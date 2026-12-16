@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 import BrandLogo from './BrandLogo';
+import LanguageToggle from './LanguageToggle';
+import { useLanguage } from '../i18n/LanguageContext';
 
 function NavPill({ href, children, t, dark, onClick }) {
   const ref = useRef(null);
@@ -53,6 +55,7 @@ function NavPill({ href, children, t, dark, onClick }) {
 function Navbar({ t, dark, setDark }) {
   const [isOpen, setIsOpen] = useState(false);
   const ctaRef = useRef(null);
+  const { tr } = useLanguage();
 
   useEffect(() => {
     document.body.style.overflow = isOpen ? 'hidden' : '';
@@ -60,13 +63,10 @@ function Navbar({ t, dark, setDark }) {
   }, [isOpen]);
 
   const Navlinks = [
-    { name: 'Home', href: '/' },
-    { name: 'About', href: '/#AboutPage' },
-    // THIS was the actual bug — still '#LoginPage', never updated to a
-    // real route, so NavPill (even once fixed above) had nothing to
-    // detect as "this is a real path."
-    { name: 'Login', href: '/login' },
-    { name: 'Free trial', href: '/signup' },
+    { name: tr('nav.home'), href: '/' },
+    { name: tr('nav.about'), href: '/#AboutPage' },
+    { name: tr('nav.login'), href: '/login' },
+    { name: tr('nav.freeTrial'), href: '/signup' },
   ];
 
   const ctaGradient = dark
@@ -97,6 +97,7 @@ function Navbar({ t, dark, setDark }) {
           ))}
 
           <ThemeToggle t={t} dark={dark} setDark={setDark} />
+          <LanguageToggle t={t} />
 
           <Link
             ref={ctaRef}
@@ -105,7 +106,7 @@ function Navbar({ t, dark, setDark }) {
             className="min-h-11 px-5 py-2 rounded-full font-medium text-white transition-[background] duration-150"
             style={{ background: ctaGradient, '--x': '50%', '--y': '50%' }}
           >
-            Get started
+            {tr('nav.getStarted')}
           </Link>
         </div>
 
@@ -135,10 +136,13 @@ function Navbar({ t, dark, setDark }) {
             </NavPill>
           ))}
           <Link to="/signup" onClick={() => setIsOpen(false)} className="min-h-11 inline-flex items-center justify-center rounded-full font-medium"
-            style={{ background: t.accent, color: t.accentText }}>Get started</Link>
-          <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: t.border }}>
-            <span style={{ color: t.text }}>Theme</span>
-            <ThemeToggle t={t} dark={dark} setDark={setDark} />
+            style={{ background: t.accent, color: t.accentText }}>{tr('nav.getStarted')}</Link>
+          <div className="flex items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: t.border }}>
+            <span style={{ color: t.text }}>{tr('nav.theme')}</span>
+            <div className="flex items-center gap-2">
+              <LanguageToggle t={t} />
+              <ThemeToggle t={t} dark={dark} setDark={setDark} />
+            </div>
           </div>
         </div>
       </div>

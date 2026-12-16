@@ -55,6 +55,7 @@ class AgentService:
         sender_type: str = "customer",
         trusted_channel: bool = False,
         attachments: Optional[list[dict]] = None,
+        reply_language: Optional[str] = None,
     ) -> dict:
         message = (message or "").strip()
         media = attachments or []
@@ -108,6 +109,7 @@ class AgentService:
                 conversation_id=conversation.id if conversation else None,
                 message=message,
                 attachments=media,
+                reply_language=reply_language,
             )
 
             reply = result.get("reply", "")
