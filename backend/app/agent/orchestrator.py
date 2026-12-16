@@ -155,14 +155,14 @@ class AgentOrchestrator:
 
         provider = get_provider()
         health = await provider.health_check()
-        if not health.get("configured") or not health.get("reachable"):
+        if not health.get("configured"):
             return {
                 "ok": False,
                 "error": "llm_not_configured",
                 "reply": (
-                    "Samahani, huduma ya AI haijainuliwa au haipasui kwanini GEMINI_API_KEY haipo na si sahihi. "
-                    "Tafadhali weka GEMINI_API_KEY sahihi katika mazingira ya backend ili nikuze kama msaidizi wako wa biashara. "
-                    "(Sorry, the AI service is not configured - a valid GEMINI_API_KEY is required.)"
+                    "Samahani, huduma ya AI haijasanidiwa kikamilifu. "
+                    "Tafadhali hakikisha GEMINI_API_KEY na GEMINI_MODEL vimewekwa kwenye mazingira ya backend. "
+                    "(Sorry, the AI service is not fully configured. Set GEMINI_API_KEY and GEMINI_MODEL in the backend environment.)"
                 ),
                 "health": health,
                 "escalate": False,
@@ -190,8 +190,7 @@ class AgentOrchestrator:
         messages.append(ChatMessage(role="user", content=message))
 
         # Bind tools using the active provider's descriptor format.
-        provider_instance = get_provider()
-        if isinstance(provider_instance, GeminiProvider):
+        if isinstance(provider, GeminiProvider):
             bound_tools = self.registry.gemini_tools()
         else:
             bound_tools = self.registry.openai_tools()
@@ -241,6 +240,7 @@ class AgentOrchestrator:
                     tool_results_summary.append(summary)
                     messages.append(ChatMessage(
                         role="tool",
+                        name=name,
                         content=self._format_tool_message(name, summary),
                         tool_call_id=tool_call.get("id", ""),
                     ))

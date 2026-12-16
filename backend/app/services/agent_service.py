@@ -1,10 +1,8 @@
-import os
 from typing import Any, Dict
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
-
+from app.agent.provider import ChatMessage, get_chat_model, get_provider
 from app.services.classification_service import classifier_service
 from app.services.knowledge_service import kb_service
 from app.services.language_detection_service import LanguageDetectionService
@@ -28,11 +26,12 @@ def requires_human_handoff(user_message: str) -> bool:
     )
 
 
-def get_llm() -> ChatOpenAI | None:
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+def get_llm():
+    """Return the configured provider chat model (Gemini by default), or None."""
+    try:
+        return get_chat_model()
+    except Exception:
         return None
-    return ChatOpenAI(model="gpt-4o", temperature=0.3)
 
 
 async def generate_agent_reply(user_message: str) -> str:
@@ -76,11 +75,6 @@ Knowledge Base:
 {retrieved_context}
 """
 
-    messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=user_message),
-    ]
-
     llm = get_llm()
     if llm is None:
         return kb_service.best_answer(user_message) or (
@@ -88,8 +82,16 @@ Knowledge Base:
         )
 
     try:
-        response = await llm.ainvoke(messages)
-        return str(response.content)
+        response = await llm.ainvoke(
+            [
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content=user_message),
+            ]
+        )
+        return (response.content or "").strip() or (
+            kb_service.best_answer(user_message)
+            or f"Thank you for asking about {category}. How can we assist you further?"
+        )
     except Exception:
         return f"Thank you for asking about {category}. How can we assist you further?"
 

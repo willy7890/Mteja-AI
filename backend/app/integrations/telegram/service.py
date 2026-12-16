@@ -288,8 +288,13 @@ async def process_telegram_update(
         return
 
     chat = message.get("chat") or {}
+    from_user = message.get("from") or {}
     chat_id = str(chat.get("id", ""))
     text = (message.get("text") or "").strip()
+    sender_name = (
+        (from_user.get("first_name") or "").strip()
+        + (" " + from_user.get("last_name", "").strip() if from_user.get("last_name") else "")
+    ).strip() or from_user.get("username") or "Telegram Customer"
 
     if not chat_id:
         return
@@ -304,14 +309,13 @@ async def process_telegram_update(
             "Habari! Karibu Mteja AI. Nawezaje kukusaidia leo?",
             integration,
         )
-        return
+        # Continue to create/resume conversation context; don't return.
 
-    link_result = await find_integration_link(integration, chat_id)
+    link_result = await find_integration_link(integration, chat_id, sender_name=sender_name)
     if link_result is None:
         await _send_system(
             chat_id,
-            "Samahani, chat yako haijalungishwa kwa biashara. "
-            "Tafadhali weka jumuiya kwa bot kwa kutumia /start kisha login.",
+            "Samahani, mfumo haujaweza kutambua biashara iliyounganishwa na bot hii. Tafadhali wasiliana na msimamizi.",
             integration,
         )
         return
@@ -322,45 +326,46 @@ async def process_telegram_update(
         # Human takeover is in progress; do not run the AI.
         await _send_system(
             chat_id,
-            "Mteja-AI inaendelea kushughulikia mazungumzo haya (human takeover in progress).",
+            "Asante kwa ujumbe wako. Mwakilishi wa huduma kwa wateja ataendelea kukusaidia hivi punde.",
             integration,
         )
         return
 
-    # An explicit human request (e.g. "Naomba kuongea na mtu")
-    # escalates immediately, before any AI round-trip.
+    # If it was just /start, no need to run AI.
+    if text == "/start":
+        return
+
+    # An explicit human request escalates immediately.
     escalation_reason = detect_escalation(text)
     if escalation_reason is not None and conversation is not None:
         try:
-            await _escalate_conversation(
-                conversation,
-                escalation_reason,
-            )
+            await _escalate_conversation(conversation, escalation_reason)
         except Exception as exc:
             logger.error("Failed to escalate conversation: %s", exc)
         await _send_system(
             chat_id,
-            "Nimepanga mazungumzo yako kwa msimamizi. "
-            "Msimamizi atakapofika atakuita.",
+            "Nimeelewa. Nimepanga mazungumzo yako kwa msimamizi wa huduma kwa wateja, atakujibu hivi karibuni.",
             integration,
         )
         return
 
     agent_service = AgentService()
     result = await agent_service.chat(
-        org_id=user.organization_id,
-        user_id=user.id,
+        org_id=integration.organization_id,
+        user_id=user.id if user else None,
         conversation_id=conversation.id if conversation else None,
         message=text,
         channel="telegram",
+        sender_name=sender_name,
+        sender_type="customer",
+        trusted_channel=True,
     )
 
     reply = result.get("reply") or ""
     if not result.get("ok"):
         reply = (
             reply
-            or "Samahani, mfumo wa AI umepitia changamoto na haikuweza kutunga jibu. "
-            "Tafadhali jaribu tena."
+            or "Samahani, mfumo wa AI umepitia changamoto na haukuweza kutunga jibu kwa sasa. Tafadhali jaribu tena."
         )
 
     # Escalation handling: route the conversation to a human when the
@@ -368,16 +373,12 @@ async def process_telegram_update(
     if result is not None and _has_escalation_tool_result(result):
         if conversation is not None:
             try:
-                await _escalate_conversation(
-                    conversation,
-                    "AI agent requested human escalation",
-                )
+                await _escalate_conversation(conversation, "AI agent requested human escalation")
             except Exception as exc:
                 logger.error("Failed to escalate conversation: %s", exc)
         await _send_system(
             chat_id,
-            "Nimepanga mazungumzo yako kwa msimamizi. "
-            "Msimamizi atakapofika atakuita.",
+            "Nimepanga mazungumzo yako kwa msimamizi wa huduma kwa wateja. Atakujibu hivi karibuni.",
             integration,
         )
         return
@@ -387,14 +388,28 @@ async def process_telegram_update(
 
     token = _get_token(integration)
     if not token:
+        logger.error("Telegram bot token missing for integration %s", integration.id)
         return
     client = TelegramApiClient(token)
-    await client.send_message(chat_id, reply)
+    try:
+        await client.send_message(chat_id, reply)
+    except TelegramApiError as exc:
+        logger.error("Failed to send Telegram reply (integration=%s chat_id=%s): %s", integration.id, chat_id, exc)
 
 
-async def find_integration_link(integration: ChannelIntegration, chat_id: str):
-    """Return (user, conversation) for a linked Telegram chat, or None."""
+async def find_integration_link(
+    integration: ChannelIntegration,
+    chat_id: str,
+    sender_name: str = "Telegram Customer",
+):
+    """Return (user_or_none, conversation) for a Telegram chat.
+
+    Supports both:
+    - linked merchant/staff chats (TelegramLink exists)
+    - public customer chats to the bot (no link) scoped to the integration's organization
+    """
     async with AsyncSessionLocal() as db:
+        # Prefer an explicit link (merchant/staff account connected to bot).
         link_result = await db.execute(
             select(TelegramLink)
             .where(
@@ -405,44 +420,65 @@ async def find_integration_link(integration: ChannelIntegration, chat_id: str):
             .options(selectinload(TelegramLink.user))
         )
         link = link_result.scalar_one_or_none()
-        if link is None or link.user is None:
+        user = link.user if link and link.user else None
+
+        org_id = user.organization_id if user else integration.organization_id
+        if not org_id:
             return None
-        user = link.user
+
+        # Tenant isolation: never cross org boundaries.
+        if user and user.organization_id != integration.organization_id:
+            logger.warning(
+                "Telegram link org mismatch: link_user_org=%s integration_org=%s",
+                user.organization_id,
+                integration.organization_id,
+            )
+            return None
+
+        # Find/create customer for this Telegram chat within the org.
         customer_result = await db.execute(
             select(Customer).where(
-                Customer.organization_id == user.organization_id,
+                Customer.organization_id == org_id,
                 Customer.phone == chat_id,
             )
         )
         customer = customer_result.scalar_one_or_none()
         if customer is None:
-            display = user.full_name or "Telegram customer"
             customer = Customer(
-                name=display, phone=chat_id, organization_id=user.organization_id
+                name=sender_name or "Telegram Customer",
+                phone=chat_id,
+                organization_id=org_id,
             )
             db.add(customer)
             await db.flush()
-        # Reuse the customer's latest telegram conversation so that
-        # multi-turn messages continue the same conversation.
+
+        # Reuse latest telegram conversation for this customer.
         conv_result = await db.execute(
-            select(Conversation).where(
-                Conversation.organization_id == user.organization_id,
+            select(Conversation)
+            .where(
+                Conversation.organization_id == org_id,
                 Conversation.customer_id == customer.id,
                 Conversation.channel == "telegram",
-            ).order_by(Conversation.id.desc())
+            )
+            .order_by(Conversation.id.desc())
         )
         conversation = conv_result.scalars().first()
         if conversation is None:
             conversation = Conversation(
-                organization_id=user.organization_id,
+                organization_id=org_id,
                 customer_id=customer.id,
                 channel="telegram",
                 external_participant_id=chat_id,
+                status="open",
+                current_handler="ai",
             )
             db.add(conversation)
             await db.flush()
-        # Commit any newly created customer/conversation rows so the
-        # caller can rely on the persisted ids.
+        else:
+            # Keep external participant id in sync.
+            if not conversation.external_participant_id:
+                conversation.external_participant_id = chat_id
+
         await db.commit()
         return user, conversation
 

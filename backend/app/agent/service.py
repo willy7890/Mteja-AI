@@ -47,18 +47,25 @@ class AgentService:
         self,
         *,
         org_id: int,
-        user_id: int,
+        user_id: Optional[int] = None,
         conversation_id: Optional[int],
         message: str,
         channel: str = "web",
+        sender_name: Optional[str] = None,
+        sender_type: str = "customer",
+        trusted_channel: bool = False,
     ) -> dict:
         if not message or not message.strip():
             return {"ok": False, "error": "message is required", "reply": ""}
 
         async with AsyncSessionLocal() as db:
-            # Verify the user belongs to the organisation (tenant isolation).
-            user = await self._get_user(db, user_id)
-            if user is None or user.organization_id != org_id:
+            user = None
+            if user_id is not None:
+                user = await self._get_user(db, user_id)
+                if user is None or user.organization_id != org_id:
+                    return {"ok": False, "error": "access_denied", "reply": ""}
+            elif not trusted_channel:
+                # API callers must be authenticated; channel services may be trusted server-side.
                 return {"ok": False, "error": "access_denied", "reply": ""}
 
             conversation = None
@@ -73,13 +80,15 @@ class AgentService:
                     }
                 history = await self._load_history(db, conversation.id)
 
-            # Persist the merchant's message.
+            # Persist the inbound message.
             if conversation is not None:
+                inbound_sender_name = sender_name or (user.full_name if user else None) or "Customer"
+                inbound_sender_type = sender_type or SenderType.CUSTOMER.value
                 user_msg = Message(
                     conversation_id=conversation.id,
                     content=message.strip(),
-                    sender_type=SenderType.CUSTOMER.value,
-                    sender_name=user.full_name or f"User {user_id}",
+                    sender_type=inbound_sender_type,
+                    sender_name=inbound_sender_name,
                     direction="inbound",
                     channel=channel,
                     **_language_fields(message.strip()),
@@ -95,8 +104,6 @@ class AgentService:
                 message=message.strip(),
             )
 
-            # Persist the user message (always) and the assistant
-            # reply (when available).
             reply = result.get("reply", "")
             if conversation is not None:
                 if reply:
